@@ -742,7 +742,7 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
             let row = row.clone();
             let clear_btn = clear_btn.clone();
             let name = name.clone();
-            dialog.connect_response(None, move |dialog, response| {
+            dialog.connect_response(None, move |_, response| {
                 if response == "clear" {
                     match cordial_shell::profile::clear_engine_data(&dir) {
                         Ok(freed) => {
@@ -758,7 +758,6 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
                         Err(e) => row.set_subtitle(&format!("Could not clear it: {e}")),
                     }
                 }
-                dialog.close();
             });
             dialog.present(Some(&window));
         });
@@ -1953,7 +1952,7 @@ fn build_plugin_row(
             let group = group.clone();
             let expander = expander.clone();
             let profile_for_forget = profile_dir_for_remove.clone();
-            dialog.connect_response(None, move |dialog, response| {
+            dialog.connect_response(None, move |_, response| {
                 if response == "remove" {
                     match unpack::uninstall(&root, &id) {
                         Ok(()) => group.remove(&expander),
@@ -1971,7 +1970,6 @@ fn build_plugin_row(
                         }
                     }
                 }
-                dialog.close();
             });
             dialog.present(Some(&window));
         });
@@ -2245,7 +2243,7 @@ impl BuiltinConsent {
         let indices: Vec<usize> = due.iter().map(|(i, _)| *i).collect();
         let this = self.clone();
         let dir = dir.clone();
-        dialog.connect_response(None, move |dialog, response| {
+        dialog.connect_response(None, move |_, response| {
             if response == "allow" {
                 // Each row's own `connect_active_notify` already does exactly
                 // what accepting means -- write the grant, clear any stale
@@ -2267,7 +2265,6 @@ impl BuiltinConsent {
                 }
             }
             this.0.showing.set(false);
-            dialog.close();
             // Something may have been switched on while this was up.
             offer_soon(&Rc::downgrade(&this.0));
         });
@@ -2434,7 +2431,7 @@ fn build_install_group(
                             let requested: Vec<_> = plugin.requested.iter().copied().collect();
                             let row_for_dialog = row.clone();
                             let name = display_name(&plugin);
-                            dialog.connect_response(None, move |dialog, response| {
+                            dialog.connect_response(None, move |_, response| {
                                 if response == "allow" {
                                     if let Some(profile_dir) = profile_for_dialog.as_ref() {
                                         let path = grants::path_in(profile_dir);
@@ -2457,7 +2454,6 @@ fn build_install_group(
                                          it may do on the Plugins page."
                                     ));
                                 }
-                                dialog.close();
                             });
                             dialog.present(Some(&window));
                         }
@@ -2676,7 +2672,7 @@ fn build_marketplace_entry_row(
         let row_dialog = row_dialog.clone();
         // The closure consumes its copy, and `present` below still needs one.
         let present_parent = window.clone();
-        dialog.connect_response(None, move |dialog, response| {
+        dialog.connect_response(None, move |_, response| {
             if response == "install" {
                 // Resolved again, now that the user has agreed to the plan
                 // shown above — see `plan_confirmation_text`'s doc comment
@@ -2738,7 +2734,6 @@ fn build_marketplace_entry_row(
                     Err(e) => row_for_status.set_subtitle(&format!("Cannot resolve: {e}")),
                 }
             }
-            dialog.close();
         });
         dialog.present(Some(&present_parent));
     });
@@ -3442,7 +3437,7 @@ fn confirm_remove_dev_folder(
     let group = group.clone();
     let row = row.clone();
     let dir = dir.to_string();
-    alert.connect_response(None, move |alert, response| {
+    alert.connect_response(None, move |_, response| {
         if response == "remove" {
             let mut next = config.borrow().unpacked_plugins.clone();
             // Already gone from the list (removed from a second window, or the
@@ -3469,7 +3464,6 @@ fn confirm_remove_dev_folder(
                 }
             }
         }
-        alert.close();
     });
     alert.present(Some(window));
 }
