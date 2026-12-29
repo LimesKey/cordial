@@ -548,6 +548,10 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
 
     view.load_uri(&request.url);
     present_with_size(&dialog, parent);
+    // Closing Roblox with the web window open never sends the dialog's `closed`.
+    if let Some(root) = parent.root() {
+        root.connect_unrealize(|_| finish_window_report());
+    }
 
     // For [`close_current`]. `closed` untracks it only if it is still this
     // dialog, so an older one's late signal does not erase a newer one.
