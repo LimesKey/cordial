@@ -38,9 +38,7 @@ fn ask_about_webauthn(v: &webkit6::WebView) {
             if answer.starts_with("undefined") {
                 tracing::info!(
                     target: "webview",
-                    "this WebKitGTK build has no WebAuthn \
-                     (PublicKeyCredential/navigator.credentials/isSecureContext = \
-                     {answer}) -- a passkey sign-in cannot complete in this window; \
+                    "this WebKitGTK build has no WebAuthn ({answer}), so a passkey sign-in cannot complete here; \
                      see docs/analysis/webview-surface.md section 9"
                 );
             } else {

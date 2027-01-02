@@ -139,10 +139,8 @@ impl JoinWatch {
             self.reported = true;
             tracing::warn!(
                 target: "looper",
-                "a join was requested {:.0}s ago and the engine has not reported a \
-                 loaded place. It may still be connecting -- this is a timeout, not a failure. \
-                 If the window is showing the app shell rather than a place, the join did not \
-                 take. Set CORDIAL_JOIN_TIMEOUT to change how long this waits.",
+                "a join was requested {:.0}s ago and no place has loaded yet. If the window still shows the app \
+                 shell, the join did not take (CORDIAL_JOIN_TIMEOUT sets this wait).",
                 self.started.elapsed().as_secs_f64(),
             );
         }

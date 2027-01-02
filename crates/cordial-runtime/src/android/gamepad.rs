@@ -282,12 +282,8 @@ fn announce_as(id: i32, node: i32, n_buttons: u8, n_axes: u8, layout: &Layout, t
         SAID.get_or_init(|| {
             tracing::info!(
                 target: "input::gamepad",
-                "the button glyphs Roblox draws may show the wrong \
-                 controller brand. Only Xbox and PlayStation pads have values of their own; see \
-                 docs/controllers.md. The buttons themselves work. \
-                 Override with CORDIAL_GAMEPAD_TYPE=<n>, or set CORDIAL_GAMEPAD=0 to \
-                 turn gamepad support off. If you find the value that draws your pad's \
-                 own glyphs, please report it: it settles this for everybody."
+                "the button glyphs Roblox draws may show the wrong controller brand; the buttons work. Override \
+                 with CORDIAL_GAMEPAD_TYPE=<n> and please report the value that fits (docs/controllers.md)."
             );
         });
     }
@@ -907,11 +903,8 @@ fn poll_probe() {
     let ty = type_for(Family::Unrecognised, None, None);
     tracing::info!(
         target: "input::gamepad",
-        "CORDIAL_GAMEPAD_PROBE announcing a synthetic pad, \
-         gamepadType={ty}. Compare the button \
-         glyphs the engine draws against rbxasset textures/ui/Controls/\
-         {{DefaultController,PlayStationController,XboxController}} and sweep \
-         CORDIAL_GAMEPAD_TYPE to find which N is which."
+        "CORDIAL_GAMEPAD_PROBE announcing a synthetic pad, gamepadType={ty}. Sweep CORDIAL_GAMEPAD_TYPE and \
+         compare the button glyphs drawn (textures/ui/Controls)."
     );
     announce(0, 0, 15, 8, &Layout::standard());
 }

@@ -232,9 +232,8 @@ fn block_forever() -> bool {
         if on {
             tracing::warn!(
                 target: "looper",
-                "CORDIAL_LOOPER_BLOCK=1: an infinite ALooper_pollOnce will sleep with no \
-                 ceiling, as it did before 2026-08-23. If a wakeup is lost the window freezes for \
-                 good rather than for one frame. This is the control, not a setting to run with."
+                "CORDIAL_LOOPER_BLOCK=1: an infinite ALooper_pollOnce has no ceiling, so one lost wakeup freezes \
+                 the window for good. A control for testing, not a setting to run with."
             );
         }
         on

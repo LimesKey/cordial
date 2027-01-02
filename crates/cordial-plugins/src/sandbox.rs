@@ -248,10 +248,8 @@ fn starts_confined(real: &Path, binds: &[PathBuf]) -> std::io::Result<()> {
         return Ok(());
     }
     Err(std::io::Error::other(format!(
-        "the Deno at {} does not run in the plugin sandbox, which shows it nothing of your home directory but \
-         the program itself because your Cordial login is kept there. Version manager shims and a Homebrew \
-         inside your home directory need more. Use your distribution's `deno` package or the binary from \
-         https://deno.com",
+        "the Deno at {} does not run in the plugin sandbox, which hides your home directory. Use your \
+         distribution's `deno` package or the binary from https://deno.com",
         real.display()
     )))
 }

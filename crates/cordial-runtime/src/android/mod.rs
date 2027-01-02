@@ -324,10 +324,8 @@ fn report_focus() -> bool {
         if off {
             tracing::info!(
                 target: "window",
-                "CORDIAL_REPORT_FOCUS=0: the engine will never be told the window lost \
-                 focus. It will keep simulating at full rate while you are switched away, which \
-                 is what this costs. Set to compare against the default when movement keys stop \
-                 working after alt-tabbing during a load."
+                "CORDIAL_REPORT_FOCUS=0: the engine is never told the window lost focus, so it simulates at full \
+                 rate while you are switched away."
             );
         }
         !off

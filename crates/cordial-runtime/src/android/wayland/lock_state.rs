@@ -268,10 +268,8 @@ impl PointerLock {
                 ignoring = false;
                 tracing::info!(
                     target: "wayland",
-                    "the engine has wanted the pointer for a second \
-                     since a right-button drag ended, which is longer than a leftover \
-                     from the drag lasts. Treating it as a real request and capturing. \
-                     If the camera stuck for that second, this is why."
+                    "the engine has wanted the pointer for a second since a right-button drag ended; capturing \
+                     it. If the camera stuck for that second, this is why."
                 );
             }
         }

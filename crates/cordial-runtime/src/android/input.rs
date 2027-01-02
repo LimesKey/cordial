@@ -112,10 +112,8 @@ pub(crate) fn report_unregistered(name: &'static str) {
     };
     if decade {
         let line = format!(
-            "{name} is not registered in the natives table (or was not \
-             resolved at load); {n} input event(s) dropped so far, reported at \
-             each power of ten. A single line early in startup is the normal \
-             race against initializeNativeCode; a line that keeps returning is not."
+            "{name} is not registered in the natives table; {n} input event(s) dropped so far. One line at \
+             startup is normal, repeats are not."
         );
         // One is the startup race and happens in healthy runs.
         if n == 1 {

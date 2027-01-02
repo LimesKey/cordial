@@ -367,7 +367,8 @@ impl WaylandWindow {
                 if attempt == 1 || attempt % 10 == 0 {
                     tracing::warn!(
                         target: "wayland",
-                        "GTK committed no frame within {} ms of being asked (attempt {attempt}; {report}); the canvas stays above the window so the game stays visible, and the editor cannot be seen until GTK presents. GSK_RENDERER=cairo takes GTK off the GL path if that is the cause",
+                        "GTK committed no frame in {} ms (attempt {attempt}; {report}), so the editor stays \
+                         hidden behind the game. Try GSK_RENDERER=cairo.",
                         cordial_host_core::stacking_gate::CONFIRM_TIMEOUT.as_millis(),
                     );
                 }

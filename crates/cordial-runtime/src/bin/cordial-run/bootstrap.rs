@@ -441,10 +441,8 @@ pub(crate) extern "C" fn run_bootstrap() {
     if plan.settings_native == 0 {
         tracing::error!(
             target: "flags",
-            "nativeInitClientSettings is NOT EXPORTED by this libroblox.so, so its \
-             flags cannot be delivered and the engine will abort with \"Can't initialize \
-             the TaskScheduler before flags have been loaded\". This is a Roblox build \
-             Cordial does not know how to start."
+            "nativeInitClientSettings is NOT EXPORTED by this libroblox.so, so flags cannot be delivered and the \
+             engine will abort. Cordial does not know how to start this Roblox build."
         );
         // Roblox renaming a JNI method or moving it to another class is the ordinary
         // reason a name stops resolving, and this command shows the new one.
