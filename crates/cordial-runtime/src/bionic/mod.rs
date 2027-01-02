@@ -48,6 +48,8 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
         f!("sysconf", bionic_sysconf),
         f!("pathconf", bionic_pathconf),
         f!("newlocale", bionic_newlocale),
+        f!("sched_setscheduler", bionic_sched_setscheduler),
+        f!("pthread_setschedparam", bionic_pthread_setschedparam),
         // Plain ctype, but the Quest build's platform loader is the first thing
         // to import it, and as a Generic libc symbol it resolved only under
         // `--host-libc`. Implemented rather than forwarded; see the function.
@@ -538,6 +540,39 @@ extern "C" fn bionic_newlocale(mask: c_int, name: *const c_char, _base: libc::lo
         .map(|n| unsafe { libc::newlocale(libc::LC_ALL_MASK, n.as_ptr(), null) })
         .find(|l| !l.is_null())
         .unwrap_or(null)
+}
+
+/// Whether Android would refuse an app this scheduling policy.
+fn is_realtime(policy: c_int) -> bool {
+    matches!(policy & !libc::SCHED_RESET_ON_FORK, libc::SCHED_FIFO | libc::SCHED_RR)
+}
+
+/// `sched_setscheduler`, with realtime refused as Android refuses it to every app.
+///
+/// An engine thread named `Main` asks for the highest `SCHED_FIFO` priority and ignores the
+/// answer. A PC whose user may use realtime (`RLIMIT_RTPRIO`) grants it, the threads it
+/// starts inherit it, and an `RLIMIT_RTTIME` then ends the game with `SIGXCPU` (#758).
+/// PipeWire's thread does not come through here and stays realtime.
+extern "C" fn bionic_sched_setscheduler(pid: c_int, policy: c_int, param: *const libc::sched_param) -> c_int {
+    if is_realtime(policy) {
+        set_errno(libc::EPERM);
+        return -1;
+    }
+    // SAFETY: the engine's arguments, forwarded; `sched_param` is one int in both libcs.
+    unsafe { libc::sched_setscheduler(pid, policy, param) }
+}
+
+/// As [`bionic_sched_setscheduler`], but the error is the return value.
+extern "C" fn bionic_pthread_setschedparam(
+    thread: libc::pthread_t,
+    policy: c_int,
+    param: *const libc::sched_param,
+) -> c_int {
+    if is_realtime(policy) {
+        return libc::EPERM;
+    }
+    // SAFETY: as above, and `pthread_t` is glibc's own, from its `pthread_create`.
+    unsafe { libc::pthread_setschedparam(thread, policy, param) }
 }
 
 /// What a bionic `sysconf` selector means on this host.
@@ -1349,6 +1384,53 @@ mod netdb_tests {
             (0..8).map(|_| std::thread::spawn(move || (0..300).for_each(|_| lookup_numeric(gai, free)))).collect();
         for t in threads {
             t.join().expect("a lookup thread panicked");
+        }
+    }
+}
+
+#[cfg(test)]
+mod scheduling_tests {
+    use super::*;
+
+    fn find(name: &str) -> usize {
+        function_overrides()
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("{name} is not overridden"))
+            .1 as usize
+    }
+
+    /// Asked for priority 0, which the kernel answers with `EINVAL` before it looks at
+    /// permissions. So this tells Cordial's answer from the host's without any right to
+    /// realtime, and makes nothing realtime if it fails.
+    #[test]
+    fn the_engine_gets_no_realtime_thread() {
+        // SAFETY: the overrides, which have these signatures.
+        let (set, set_thread) = unsafe {
+            (
+                std::mem::transmute::<usize, unsafe extern "C" fn(c_int, c_int, *const libc::sched_param) -> c_int>(
+                    find("sched_setscheduler"),
+                ),
+                std::mem::transmute::<
+                    usize,
+                    unsafe extern "C" fn(libc::pthread_t, c_int, *const libc::sched_param) -> c_int,
+                >(find("pthread_setschedparam")),
+            )
+        };
+        // SAFETY: an all-zero sched_param is priority 0.
+        let zero: libc::sched_param = unsafe { std::mem::zeroed() };
+        for policy in [libc::SCHED_FIFO, libc::SCHED_RR, libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK] {
+            // SAFETY: this thread, and a live sched_param.
+            let (rc, error) = unsafe { (set(0, policy, &zero), std::io::Error::last_os_error()) };
+            assert_eq!((rc, error.raw_os_error()), (-1, Some(libc::EPERM)), "policy {policy:#x}");
+            // SAFETY: as above.
+            assert_eq!(unsafe { set_thread(libc::pthread_self(), policy, &zero) }, libc::EPERM, "policy {policy:#x}");
+        }
+        // Anything else still reaches the host.
+        // SAFETY: as above.
+        unsafe {
+            assert_eq!(set(0, libc::SCHED_OTHER, &zero), 0);
+            assert_eq!(set_thread(libc::pthread_self(), libc::SCHED_OTHER, &zero), 0);
         }
     }
 }

@@ -49,9 +49,17 @@ For a realtime limit that is the one at fault; for the process's it need not be.
 which is the value the report shows. A limit that was there when the client started is
 logged at the start.
 
-What sets the limit in #758 is not known. PipeWire's `module-rt` sets `RLIMIT_RTTIME`, but
-by default it gives the soft and hard limit the same value, and the kernel then sends
-`SIGKILL` and no `SIGXCPU`. That was read in both sources, not run.
+In #758 two things came together. An engine thread named `Main` asks for the highest
+`SCHED_FIFO` priority at its start (`libroblox.so+0x20ccb03` in 2.751.0.1608), which Android refuses to every app, and a PC whose user
+may use realtime grants it, as CachyOS does to the `audio` group. The threads it starts
+inherit it. A report from 0.37.10 had that thread and two workers realtime, and a soft limit
+of 50 ms with a hard one of 200 ms. Cordial now refuses the request as Android does, in
+`bionic/mod.rs`.
+
+`INFERRED`: the limit came from Firefox, which sets exactly those two on itself when it
+plays sound, and a game started from a link inherits them. PipeWire's `module-rt` gives the
+soft and hard limit the same value by default, and the kernel then sends `SIGKILL` and no
+`SIGXCPU`.
 
 ## Why it is written the way it is
 
