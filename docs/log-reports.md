@@ -24,11 +24,12 @@ reply to a report.
 - If Roblox could not be downloaded, installed or started, at which step and the kind of
   cause, such as a full disk or no connection. Never the error message itself
 - If Cordial's AppImage could not be updated or restarted, or a check for a runtime's update
-  failed, the same kind of cause. A failed update does not send a report by itself: it goes
-  with the report on a session that has one anyway
+  failed, the same kind of cause. A session with nothing else to report sends one for this
+  alone, at most once a day
 - If Cordial's own window took more than 20 seconds to open, what it was doing, and whether
   variables such as `GDK_BACKEND` have one of the usual values
 - Cordial's and Roblox's versions, and how Cordial was installed
+- How many crash reports the session's log holds
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
 - `hardware: PS4` on a PS4, told from the kernel's and the board's name. Nothing for other hardware
 - How many times Cordial was run since the last report, and how many of those runs crashed,
@@ -70,12 +71,12 @@ To [Aptabase](https://aptabase.com/legal/privacy), the service the
 
 ## When nothing is sent
 
-- You opened Cordial and its window appeared in time, you did not press Play and it did not
-  crash
+- You opened Cordial and its window appeared in time, you did not press Play, it did not
+  crash and no update failed
 - You pressed Play and no game started because the profile was in use or its VPN check did
   not pass, or there was no Roblox build yet and you did not download one
 - This PC has already sent one report today on a session that went well, or ten on crashes,
-  freezes and failed starts
+  freezes and failed starts, or one on a failed update alone
 - You run Cordial from a build checkout, or with `DO_NOT_TRACK=1`
 - The check of a `vpn-required` profile does not pass, for the profile in use or one you
   pressed Play on in that session. The report waits until it does

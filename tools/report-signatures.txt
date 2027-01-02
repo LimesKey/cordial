@@ -1,0 +1,2 @@
+# Which issue each signature of tools/report_triage.py belongs to, one a line:
+# the issue's number, a space, and the signature exactly as the script prints it.
