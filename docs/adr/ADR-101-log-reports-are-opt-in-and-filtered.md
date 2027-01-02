@@ -72,7 +72,7 @@ session. The file goes once the report is accepted; until then each start tries 
 long as the log is kept. It lists the profiles Play was pressed on, because each one's VPN
 check has to pass, and not only that of the profile in use at the next start.
 
-**Only a session with a game, a crash or a failed Play.** A warning printed at every start
+**Only a session with a game, a crash, a failed Play or a failed update.** A warning printed at every start
 would otherwise send a report each time the launcher is opened. What it costs: a launcher
 that only warns, about a missing secret service for example, is not heard of until a game
 runs. A Play that starts no game counts since 0.37.9, as nothing else tells of a Cordial
@@ -85,8 +85,10 @@ anyway the launcher was hidden on purpose, and it does not count. A launcher tha
 before it has read its settings is still not heard of: it does not know yet whether reports
 are on.
 
-**At most one a day on sessions that went well or only warned, and ten on crashes, freezes
-and failed starts,** for each PC. The rest are dropped. Aptabase refuses whatever comes after 10,000 in
+**At most one a day on sessions that went well or only warned, ten on crashes, freezes
+and failed starts, and one on a failed update alone,** for each PC. The rest are dropped. A
+failed update has its own count so that one which fails at every start cannot use up a
+crash's. Aptabase refuses whatever comes after 10,000 in
 a month, crashes too, and the usage count saw 347 PCs on its first day (2026-12-29). What it
 costs: the frame rates of a day's other sessions.
 
@@ -94,7 +96,8 @@ costs: the frame rates of a day's other sessions.
 alone cannot give: those over the day's limit are dropped. Each report says how many sessions
 there were since the last one sent, itself included, and how many of them crashed, froze or
 failed to start. A session here is one that would be reported: a game, a crash or a failed
-Play. It is two numbers in a file beside the logs, sent only inside a report, and deleted with
+Play; a report on a failed update alone is not one, carries no count and leaves the numbers
+where they are. It is two numbers in a file beside the logs, sent only inside a report, and deleted with
 the switch off. No identifier joins one report's numbers to another's.
 
 **`hardware: PS4`** is said when the board is named `PlayStation 4` or the kernel's release
@@ -121,11 +124,14 @@ the crash or freeze they were about. Of 18 real logs, 5 to
   `froze: the main loop stopped`, `froze: no new picture`, `stopped: signal: 9 (SIGKILL)`,
   `could not start: build refused (signature)`, `VR stopped: Breakpoint at libroblox.so+0x1234`,
   `froze: launcher window never appeared (building the window)`, or `appeared late`,
-  `froze while starting`, `froze for a while`, `warnings`, `no problems`. The first that fits
+  `froze while starting`, `froze for a while`, `warnings`, `no problems`, or `update failed` for a session with nothing else. The first that fits
   is used. The offset is for one Roblox build only.
 - A crash inside a system library is named by the nearest Roblox address on the stack,
   `crash: SIGSEGV in libc.so.6, from libroblox.so+0x1234`, because the library's own offset
   differs between distributions. That address can be a leftover (ADR-078).
+- `tools/report_triage.py errors.json` groups an export by Cordial version, Roblox version and
+  signature, counting every crash and freeze in each log, and prints those that
+  `tools/report-signatures.txt` files under no issue.
 - The session id is made from the log. A report is sent again when the answer to it was lost,
   so two with the same id are one session counted twice.
 - The stack trace is the log: paste it into `base64 -d | gunzip`.

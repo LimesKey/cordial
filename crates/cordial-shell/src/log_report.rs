@@ -29,10 +29,18 @@ const ENDPOINT: &str = "https://eu.aptabase.com/api/v0/error";
 /// 10,000 in the second, which holds the log compressed.
 const SUMMARY: usize = 4_900;
 const LOG: usize = 9_900;
-/// Reports one PC may send in a day: on sessions that went well or only warned,
-/// and on crashes, freezes and failed starts, Cordial's own among them. Aptabase
-/// allows the project 10,000 a month.
-const A_DAY: [u32; 2] = [1, 10];
+/// Reports one PC may send in a day: on sessions that went well or only warned;
+/// on crashes, freezes and failed starts, Cordial's own among them; and on a
+/// failed update alone, which has its own so as not to use up a crash's.
+/// Aptabase allows the project 10,000 a month.
+const A_DAY: [u32; 3] = [1, 10, 1];
+/// What `self_update` and `download_progress` say under `launch` when an update
+/// fails, which is reported though no game ran.
+const UPDATE_FAILED: [&str; 3] = [
+    "WARN launch: the AppImage was not updated (",
+    "WARN launch: could not have the new version started",
+    "WARN launch: a runtime update check failed (",
+];
 /// Lines kept from the beginning, with the versions and graphics card, and before
 /// each crash, freeze or stop, when a log is too long even compressed.
 const LOG_START: usize = 60;
@@ -209,8 +217,12 @@ fn send_due(selected: &str) -> Result<usize, String> {
     send_marked(&logs, |log, profiles| {
         let Some(report) = Report::read(&log, Identity::here()) else { return Ok(false) };
         let unreported = launches_path(&logs);
-        let launches = one_more_launch(&unreported, report.problem());
-        if today.full(report.problem()) {
+        // A failed update alone is no launch, and leaves the counts for one that is.
+        let launches = if report.update_only { (0, 0) } else { one_more_launch(&unreported, report.problem()) };
+        if today.full(report.bucket()) {
+            if report.update_only {
+                return Ok(false);
+            }
             // Dropped, but counted by the next report that goes.
             std::fs::write(&unreported, format!("{} {}", launches.0, launches.1))
                 .map_err(|e| format!("could not write {}: {e}", unreported.display()))?;
@@ -228,13 +240,15 @@ fn send_due(selected: &str) -> Result<usize, String> {
         write_copy(&logs.with_file_name("last-log-report.txt"), &body, &report.log)?;
         // Before sending, so that a count that cannot be written means no report
         // rather than one too many at every start.
-        today.add(report.problem(), 1)?;
+        today.add(report.bucket(), 1)?;
         if let Err(why) = usage::post(ENDPOINT, &body) {
-            today.add(report.problem(), -1)?;
+            today.add(report.bucket(), -1)?;
             return Err(why);
         }
         // Counted now. Not there unless a session was dropped.
-        let _ = std::fs::remove_file(&unreported);
+        if !report.update_only {
+            let _ = std::fs::remove_file(&unreported);
+        }
         Ok(true)
     })
 }
@@ -243,7 +257,7 @@ fn send_due(selected: &str) -> Result<usize, String> {
 struct Today {
     path: PathBuf,
     day: String,
-    sent: [u32; 2],
+    sent: [u32; 3],
 }
 
 impl Today {
@@ -251,18 +265,18 @@ impl Today {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let mut words = text.split_whitespace();
         let same = words.next() == Some(&day);
-        let sent = [(); 2].map(|()| words.next().filter(|_| same).and_then(|n| n.parse().ok()).unwrap_or(0));
+        let sent = [(); 3].map(|()| words.next().filter(|_| same).and_then(|n| n.parse().ok()).unwrap_or(0));
         Today { path, day, sent }
     }
 
-    fn full(&self, problem: bool) -> bool {
-        self.sent[usize::from(problem)] >= A_DAY[usize::from(problem)]
+    fn full(&self, bucket: usize) -> bool {
+        self.sent[bucket] >= A_DAY[bucket]
     }
 
-    fn add(&mut self, problem: bool, change: i32) -> Result<(), String> {
-        let sent = &mut self.sent[usize::from(problem)];
+    fn add(&mut self, bucket: usize, change: i32) -> Result<(), String> {
+        let sent = &mut self.sent[bucket];
         *sent = sent.saturating_add_signed(change);
-        std::fs::write(&self.path, format!("{} {} {}", self.day, self.sent[0], self.sent[1]))
+        std::fs::write(&self.path, format!("{} {} {} {}", self.day, self.sent[0], self.sent[1], self.sent[2]))
             .map_err(|e| format!("could not write {}: {e}", self.path.display()))
     }
 }
@@ -314,7 +328,13 @@ struct Report {
     /// What Aptabase groups by.
     kind: String,
     crashed: bool,
+    /// Nothing to report but a failed update.
+    update_only: bool,
     version: String,
+    /// The Roblox that ran last, if the log says.
+    roblox: Option<String>,
+    /// Crash reports in the log. `kind` names only the last.
+    crashes: u32,
     problems: Vec<(String, u32)>,
     log: String,
     /// `log` as it is sent: gzip, then base64.
@@ -322,9 +342,9 @@ struct Report {
 }
 
 impl Report {
-    /// `None` for a launcher that ran no game, did not fail to start one, opened its
-    /// window in time and did not crash. A warning alone is not enough: one printed at
-    /// every start would use up what Aptabase allows.
+    /// `None` for a launcher that ran no game, did not fail to start one or to update,
+    /// opened its window in time and did not crash. A warning alone is not enough: one
+    /// printed at every start would use up what Aptabase allows.
     fn read(log: &str, identity: Identity) -> Option<Report> {
         let mut redactor = Redactor::new(identity);
         redactor.learn(log);
@@ -336,6 +356,7 @@ impl Report {
         let (mut frozen, mut froze, mut not_started) = (None, false, None);
         let mut no_window = None::<(&str, String)>;
         let mut guest = None::<String>;
+        let (mut roblox, mut crashes, mut update_failed) = (None, 0_u32, false);
         for line in log.lines() {
             let Some((time, what, level)) = line_kept(line) else { continue };
             let what = no_long_numbers(&redactor.redact_line(what));
@@ -345,6 +366,7 @@ impl Report {
             if let Some(rest) = bare.strip_prefix(CRASHED) {
                 let signal = rest.split(' ').next().unwrap_or_default().to_string();
                 crash = Some(Crash { signal, at: None, from: None });
+                crashes += 1;
             } else if let Some(crash) = &mut crash {
                 if let Some(place) = bare.strip_prefix("at ") {
                     crash.at.get_or_insert_with(|| place.to_string());
@@ -352,6 +374,14 @@ impl Report {
                     crash.from.get_or_insert_with(|| bare.to_string());
                 }
             }
+            let engine = bare
+                .strip_prefix("INFO startup: engine version ")
+                .and_then(|rest| rest.strip_suffix(" (read from the binary)"));
+            if let Some(engine) = engine.filter(|v| v.len() <= 30 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+            {
+                roblox = Some(engine.to_string());
+            }
+            update_failed |= UPDATE_FAILED.iter().any(|said| bare.starts_with(said));
             if let Some((_, place)) = bare.split_once(" panicked at ") {
                 panicked = Some(place.trim_end_matches(':').to_string());
             }
@@ -428,12 +458,14 @@ impl Report {
         // without a window no game is started in it.
         let no_window = no_window.filter(|_| !ran);
         let not_started = not_started.or(no_window.map(|(how, step)| format!("froze: launcher window {how} ({step})")));
-        if !crashed && not_started.is_none() && !ran {
+        let update_only = !crashed && not_started.is_none() && !ran;
+        if update_only && !update_failed {
             return None;
         }
         // A frozen game is usually stopped by whoever was playing it, so what
         // it froze on says more than how it ended.
         let kind = match (crash, panicked, frozen, stopped, not_started) {
+            _ if update_only => "update failed".into(),
             _ if guest.is_some() => format!("VR stopped: {}", guest.unwrap_or_default()),
             (Some(crash), ..) => crash.name(),
             (_, Some(place), ..) => format!("panic at {place}"),
@@ -449,6 +481,9 @@ impl Report {
         Some(Report {
             kind: cut(&kind, 100),
             crashed,
+            update_only,
+            roblox,
+            crashes,
             version: version.unwrap_or_else(|| "unknown".into()),
             problems,
             log,
@@ -459,6 +494,15 @@ impl Report {
     /// Whether the game or Cordial crashed or froze, or Play started no game.
     fn problem(&self) -> bool {
         !["no problems", "warnings"].contains(&self.kind.as_str())
+    }
+
+    /// Which of [`A_DAY`] this one counts against.
+    fn bucket(&self) -> usize {
+        if self.update_only {
+            2
+        } else {
+            usize::from(self.problem())
+        }
     }
 
     /// From the text, and not by chance: a report that arrived although its answer
@@ -486,7 +530,15 @@ impl Report {
         if let Some(hardware) = machine.hardware {
             summary.push_str(&format!("hardware: {hardware}\n"));
         }
-        summary.push_str(&format!("Launches since the last report: {launches}, failed: {failed}\n"));
+        if let Some(roblox) = &self.roblox {
+            summary.push_str(&format!("Roblox {roblox}\n"));
+        }
+        if self.crashes > 0 {
+            summary.push_str(&format!("Crashes in the log: {}\n", self.crashes));
+        }
+        if launches > 0 {
+            summary.push_str(&format!("Launches since the last report: {launches}, failed: {failed}\n"));
+        }
         for (problem, times) in &self.problems {
             let problem = shorten(problem);
             summary.push_str(&if *times > 1 { format!("\n{times}x {problem}") } else { format!("\n{problem}") });
