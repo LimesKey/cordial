@@ -26,6 +26,12 @@ fn health_line_carries_the_frame_interval_distribution() {
 }
 
 #[test]
+fn a_long_runs_frame_total_has_fewer_than_six_digits() {
+    assert!(health_line(1, 30.0, 99_999, None, None, None, None).contains(" 99999 total"));
+    assert!(health_line(1, 30.0, 123_456, None, None, None, None).contains(" 123k total"));
+}
+
+#[test]
 fn a_proc_field_is_read_in_mib_or_not_at_all() {
     let status = "Name:\tMain\nVmHWM:\t 3000000 kB\nVmRSS:\t 2191360 kB\nThreads:\t90\n";
     assert_eq!(proc_mib(status, "VmRSS:"), Some(2140));

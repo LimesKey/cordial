@@ -526,3 +526,12 @@ fn only_the_user_can_read_the_copy() {
     assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), "kind\n\nThe log, sent compressed:\nlog\n");
 }
+
+#[test]
+fn a_games_closing_line_is_not_left_out_for_room() {
+    let line = |text: String, part| (format!("12:00:00 {text}"), part);
+    let mut lines: Vec<(String, Part)> = (0..200).map(|i| line(format!("line {i}"), Part::Other)).collect();
+    lines.insert(100, line("game over".into(), Part::GameOver));
+    let order = drop_order(&lines);
+    assert_eq!(order.last(), Some(&100));
+}

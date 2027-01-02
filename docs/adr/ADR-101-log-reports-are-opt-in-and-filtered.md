@@ -36,6 +36,16 @@ so Cordial says how far it got. An address can hold six characters of whatever w
 game was running (`in_game`, not which). Without them a low frame rate cannot be told from a
 limit.
 
+**One line closes each game** (`health: game over:`): its length, frame rates, hitches and
+memory, and not which game. The 30-second health lines are the first left out for room, and a
+long game loses most of them, so this one is kept as long as a crash is. The health line
+writes a frame total of six digits as `123k`, which the rule against long numbers would
+otherwise remove.
+
+**Overlays are named from a fixed list** (`graphics: overlays loaded:`), read from
+`/proc/self/maps` at the first frame. Any other library outside the system's folders, Roblox's
+and Cordial's is only counted: its name could say who somebody is.
+
 **A detail is left out where the line is written.** The filter cannot know a server's id, a
 short place id, a sound device's name or a flag's value by its shape. So a line under a listed
 target says "a chosen server" or "the chosen output device", and a flag's name without its
@@ -105,7 +115,7 @@ PC with an AMD card. No other hardware is named. A PS4 kernel with neither is no
 An error takes 5,000 and 10,000, does not use up the usage count's events, and is stored
 without the country and region an event gets. The 5,000 are for reading: the kind, the
 system, the problems with the crash first, and the end of the log. The 10,000 hold the filtered
-log compressed, with as few lines left out as it takes. Every second health line goes first,
+log compressed, with as few lines left out as it takes. Every second health line of the 30-second ones goes first,
 then the oldest of the rest. The beginning, the crashes, freezes and stops, and the 30 lines
 before each go last: of 87 reports from 0.37.8, 27 had lines left out and 10 of those had lost
 the crash or freeze they were about. Of 18 real logs, 5 to

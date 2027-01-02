@@ -20,6 +20,11 @@ mod teardown;
 use api::looper_poll_once;
 pub use api::overrides;
 use health::Heartbeat;
+
+/// This process's resident memory, in MiB.
+pub(crate) fn rss_mib() -> Option<u64> {
+    health::rss_mib()
+}
 use script::Script;
 pub use startup::{note_join_requested, JOIN_REQUESTED, STARTUP_RECOVERY};
 use startup::{JoinWatch, StallWatch};

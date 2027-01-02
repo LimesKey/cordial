@@ -415,6 +415,8 @@ impl Report {
             let stuck = bare.contains("Roblox got stuck starting");
             let part = if looper || raw || ended.is_some() || failed.is_some() || vr.is_some() || stuck {
                 Part::Problem
+            } else if bare.starts_with("INFO health: game over: ") {
+                Part::GameOver
             } else if bare.starts_with("INFO health: ") {
                 Part::Health
             } else {
@@ -729,11 +731,14 @@ enum Part {
     Other,
     /// Of a crash, a freeze or a stop.
     Problem,
+    /// The one line on how a game went: kept as long as a problem.
+    GameOver,
 }
 
 /// The lines in the order to leave them out: every second health line, then every
 /// second of what is left, and so on; the rest from the oldest; what came before a
-/// problem; the beginning of the log, from its end; and the problems themselves.
+/// problem; the beginning of the log, from its end; and the problems themselves with
+/// each game's closing line.
 fn drop_order(lines: &[(String, Part)]) -> Vec<usize> {
     let mut before = vec![false; lines.len()];
     for (at, _) in lines.iter().enumerate().filter(|(_, (_, part))| *part == Part::Problem) {
@@ -744,7 +749,7 @@ fn drop_order(lines: &[(String, Part)]) -> Vec<usize> {
     for (at, (_, part)) in lines.iter().enumerate() {
         health += usize::from(*part == Part::Health);
         let (step, turn) = match part {
-            Part::Problem => (4, 0),
+            Part::Problem | Part::GameOver => (4, 0),
             _ if at < LOG_START => (3, LOG_START - at),
             _ if before[at] => (2, 0),
             Part::Health => (0, health.trailing_zeros() as usize),

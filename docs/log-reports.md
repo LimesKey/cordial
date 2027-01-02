@@ -48,7 +48,13 @@ reply to a report.
 - The frame rate asked for (and whether the display, a setting or a plugin asked), the limit
   saved in Roblox's own menu, and whether a game was running
 - Frame rate, how many frames came late and what held them up (such as the graphics card or
-  the processor), and memory use, every 30 seconds
+  the processor, or the name of one of Roblox's or Cordial's threads), and memory use, every
+  30 seconds
+- When you leave a game: how long it lasted, its average and 1% low frame rate, its late
+  frames and its memory use at the start, at the most and at the end. Not which game
+- Whether MangoHud, vkBasalt, OBS, frameflux or the Steam overlay is loaded into the game,
+  and how many other libraries are that did not come with your system, Roblox or Cordial. No
+  names or paths of those
 
 ## What is left out
 
