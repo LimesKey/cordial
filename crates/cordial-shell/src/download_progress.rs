@@ -215,6 +215,11 @@ pub fn log_cause(why: &str) {
     tracing::warn!(target: "launch", "a Roblox download or import failed ({})", cordial_host_core::cause::of(why));
 }
 
+/// [`log_cause`] for a check that found out nothing.
+pub fn log_check_cause(why: &str) {
+    tracing::warn!(target: "launch", "a runtime update check failed ({})", cordial_host_core::cause::of(why));
+}
+
 /// Marks a header-button bar that has no denominator yet, so its tick callback
 /// knows to pulse. A class rather than a field because the bar is the only state
 /// there is: it lives as the button's child and goes when the icon comes back.

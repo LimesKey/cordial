@@ -192,6 +192,17 @@ fn a_sign_in_that_was_not_saved_is_reported() {
     assert!(report.log.contains("(keyring locked)") && !report.log.contains("sam"), "{}", report.log);
 }
 
+#[test]
+fn a_failed_update_is_reported_without_its_error() {
+    use cordial_update::self_update::Failure;
+    let why = Failure::NotWritable("/home/sam/Cordial.AppImage?token=sam".into());
+    let said = format!(" WARN launch: {}", crate::self_update::not_updated(&why));
+    let full = format!(" WARN update: the AppImage was not updated: {why}");
+    let report = Report::read(&session(&["[game 1]  INFO audio: on", &full, &said]), Identity::default()).unwrap();
+    assert!(report.log.contains("the AppImage was not updated (cannot be replaced)"), "{}", report.log);
+    assert!(!report.log.contains("sam"), "{}", report.log);
+}
+
 /// The two targets a web window logs under.
 #[test]
 fn a_web_window_that_failed_is_reported_without_its_page() {

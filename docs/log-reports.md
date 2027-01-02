@@ -23,6 +23,9 @@ reply to a report.
   own message about damaged memory or a lost display if there was one
 - If Roblox could not be downloaded, installed or started, at which step and the kind of
   cause, such as a full disk or no connection. Never the error message itself
+- If Cordial's AppImage could not be updated or restarted, or a check for a runtime's update
+  failed, the same kind of cause. A failed update does not send a report by itself: it goes
+  with the report on a session that has one anyway
 - If Cordial's own window took more than 20 seconds to open, what it was doing, and whether
   variables such as `GDK_BACKEND` have one of the usual values
 - Cordial's and Roblox's versions, and how Cordial was installed
