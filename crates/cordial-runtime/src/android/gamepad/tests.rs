@@ -11,6 +11,7 @@ fn pad(id: i32, announced: bool) -> Pad {
         layout: super::Layout::standard(),
         sticks: super::AxisState::default(),
         held: 0,
+        muted: false,
     }
 }
 
@@ -67,7 +68,7 @@ fn a_pad_on_a_high_node_is_a_node_and_gets_a_small_device_id() {
 fn switching_off_disconnects_each_announced_pad_once_and_lets_go_of_all() {
     let mut pads = vec![pad(0, true), pad(1, false), pad(2, true)];
     let mut told = Vec::new();
-    let n = withdraw(&mut pads, |_, _, _| {}, |id| told.push(id));
+    let n = withdraw(&mut pads, |_, _, _| {}, |_, _| {}, |id| told.push(id));
     assert_eq!(told, vec![0, 2], "pad 1 was never announced, so the engine has never heard of it");
     assert_eq!(n, 2);
     assert!(pads.is_empty(), "the device files are released, not kept open while off");
@@ -75,7 +76,7 @@ fn switching_off_disconnects_each_announced_pad_once_and_lets_go_of_all() {
     // Control: nothing held, nothing sent. A second tick while still off is
     // a no-op rather than a second disconnect for the same ids.
     let mut again = Vec::new();
-    assert_eq!(withdraw(&mut pads, |_, _, _| {}, |id| again.push(id)), 0);
+    assert_eq!(withdraw(&mut pads, |_, _, _| {}, |_, _| {}, |id| again.push(id)), 0);
     assert!(again.is_empty());
 }
 
@@ -87,6 +88,7 @@ fn a_button_held_when_the_pad_goes_away_is_released_before_the_disconnect() {
     let mut held = pad(3, true);
     // Indices 0 and 2 down, 1 up: only the two down ones may be released.
     held.held = 0b101;
+    held.sticks.left = (1.0, 0.0);
     let mut pads = vec![held];
     // One log behind a `RefCell` because `withdraw` takes both callbacks at
     // once and the ordering between them is the point.
@@ -94,6 +96,7 @@ fn a_button_held_when_the_pad_goes_away_is_released_before_the_disconnect() {
     withdraw(
         &mut pads,
         |id, key, action| log.borrow_mut().push(format!("button {id} {key} {action}")),
+        |id, c| log.borrow_mut().push(format!("axis {id} {} {} {} {}", c.axis, c.x, c.y, c.z)),
         |id| log.borrow_mut().push(format!("disconnect {id}")),
     );
     assert_eq!(
@@ -103,9 +106,11 @@ fn a_button_held_when_the_pad_goes_away_is_released_before_the_disconnect() {
             // and _C; ACTION_UP is 1.
             "button 3 96 1".to_string(),
             "button 3 98 1".to_string(),
+            // The left stick, pushed right, is let go as well.
+            "axis 3 0 0 0 0".to_string(),
             "disconnect 3".to_string(),
         ],
-        "the held buttons are released, once each, before the disconnect"
+        "the held buttons and the stick are released, once each, before the disconnect"
     );
     assert!(pads.is_empty());
 }
@@ -132,7 +137,7 @@ fn release_held_sends_one_up_per_named_button_and_clears_the_mask() {
 #[test]
 fn a_button_bit_follows_the_press_and_the_release() {
     use super::track_button;
-    let mut held = 0u32;
+    let mut held = 0u64;
     track_button(&mut held, 0, true);
     assert_eq!(held, 1, "button 0 down is bit 0");
     track_button(&mut held, 3, true);
@@ -143,7 +148,7 @@ fn a_button_bit_follows_the_press_and_the_release() {
     assert_eq!(held, 0);
     // Control: an index past the mask cannot set a bit, and must not wrap
     // into one that a release would then send for the wrong button.
-    track_button(&mut held, 32, true);
+    track_button(&mut held, 64, true);
     track_button(&mut held, 255, true);
     assert_eq!(held, 0);
 }
@@ -633,10 +638,11 @@ fn a_trigger_is_zero_to_one_in_z() {
     let layout = odin_axes();
     let mut s = AxisState::default();
     // Index 2 is the left trigger (AXIS_LTRIGGER, 17), index 5 the right (18).
-    let released = axis_call(&layout, &mut s, 2, -32767).unwrap();
-    assert_eq!((released.axis, released.x, released.y, released.z), (17, 0.0, 0.0, 0.0));
+    assert_eq!(axis_call(&layout, &mut s, 2, -32767), None, "at rest already, so there is nothing to say");
     let half = axis_call(&layout, &mut s, 2, 0).unwrap();
     assert!((half.z - 0.5).abs() < 1e-6);
+    let released = axis_call(&layout, &mut s, 2, -32767).unwrap();
+    assert_eq!((released.axis, released.x, released.y, released.z), (17, 0.0, 0.0, 0.0));
     let full = axis_call(&layout, &mut s, 5, 32767).unwrap();
     assert_eq!((full.axis, full.z), (18, 1.0));
     // joydev's -32768 is not a value the scale has; it must not leave 0..1.
@@ -680,4 +686,120 @@ fn axes_the_engine_has_no_input_for_make_no_call() {
     assert_eq!(s.apply(12, 1.0), None);
     assert_eq!(s.apply(13, 1.0), None);
     assert_eq!(s.apply(-1, 1.0), None);
+}
+
+/// A pad and the end its events are written to, as the kernel would.
+fn wired_pad(layout: super::Layout) -> (Pad, impl FnMut(u8, u8, i16)) {
+    use std::io::Write;
+    let (ours, mut kernel) = std::os::unix::net::UnixStream::pair().unwrap();
+    ours.set_nonblocking(true).unwrap();
+    let file = std::fs::File::from(std::os::fd::OwnedFd::from(ours));
+    let send = move |kind: u8, index: u8, value: i16| {
+        let v = value.to_le_bytes();
+        kernel.write_all(&[0, 0, 0, 0, v[0], v[1], kind, index]).unwrap();
+    };
+    (Pad { file, layout, ..pad(0, true) }, send)
+}
+
+/// Run one tick and return the calls `tick` itself makes: what it lets go
+/// of when focus leaves and what it gives back when focus returns.
+fn focus_calls(p: &mut Pad, focused: bool) -> Vec<String> {
+    let log = std::cell::RefCell::new(Vec::new());
+    assert!(super::tick(
+        p,
+        focused,
+        &mut |_, key, action| log.borrow_mut().push(format!("button {key} {action}")),
+        &mut |_, c| log.borrow_mut().push(format!("axis {} {} {} {}", c.axis, c.x, c.y, c.z)),
+    ));
+    log.into_inner()
+}
+
+/// The pad is read whichever window is in front, so losing focus has to release
+/// what is held, and nothing pressed meanwhile may reach the game.
+#[test]
+fn a_pad_plays_the_game_only_while_the_window_is_focused() {
+    let (mut p, mut send) = wired_pad(super::Layout::standard());
+    send(JS_EVENT_BUTTON, 0, 1);
+    send(JS_EVENT_AXIS, 0, 32767);
+    assert!(focus_calls(&mut p, true).is_empty());
+    assert_eq!(p.held, 1, "control: a press while focused is sent");
+
+    assert_eq!(focus_calls(&mut p, false), ["button 96 1", "axis 0 0 0 0"], "A and the left stick are let go");
+    assert_eq!(p.held, 0);
+
+    // Meanwhile A comes up, B goes down and the stick moves to the left.
+    send(JS_EVENT_BUTTON, 0, 0);
+    send(JS_EVENT_BUTTON, 1, 1);
+    send(JS_EVENT_AXIS, 0, -32767);
+    assert!(focus_calls(&mut p, false).is_empty(), "let go once, not on every tick");
+    assert_eq!(p.held, 0, "a press for another window is not the game's");
+
+    assert_eq!(focus_calls(&mut p, true), ["axis 0 -1 0 0"], "the stick is where it is, B waits for a new press");
+    send(JS_EVENT_BUTTON, 1, 0);
+    send(JS_EVENT_BUTTON, 1, 1);
+    assert!(focus_calls(&mut p, true).is_empty());
+    assert_eq!(p.held, 0b10);
+}
+
+/// Roblox switches to controller prompts when a pad says anything, so a stick that
+/// does not rest at zero must say nothing.
+#[test]
+fn a_stick_resting_off_centre_makes_no_call() {
+    use super::{axis_call, outside_deadzone, parse_deadzone, AxisCall, AxisState};
+    let layout = super::Layout::standard();
+    let mut s = AxisState::default();
+    for noise in [300, -900, 2000] {
+        assert_eq!(axis_call(&layout, &mut s, 0, noise), None);
+        assert_eq!(axis_call(&layout, &mut s, 4, noise), None);
+    }
+    // Past the edge the position is the pad's own, the small axis included.
+    let pushed = axis_call(&layout, &mut s, 1, -32767).unwrap();
+    assert_eq!(pushed, AxisCall { axis: 0, x: 2000.0 / 32767.0, y: 1.0, z: 0.0 });
+    // Back near the centre is exactly the centre, once.
+    assert_eq!(axis_call(&layout, &mut s, 1, 500), Some(AxisCall { axis: 0, x: 0.0, y: 0.0, z: 0.0 }));
+    assert_eq!(axis_call(&layout, &mut s, 1, 400), None);
+
+    assert_eq!(outside_deadzone((0.01, 0.0), 0.0), (0.01, 0.0), "0 switches it off");
+    assert_eq!(parse_deadzone(" 0.2 "), Some(0.2));
+    for bad in ["", "1", "-0.1", "NaN", "lots"] {
+        assert_eq!(parse_deadzone(bad), None, "{bad:?}");
+    }
+}
+
+/// The three modes of the pad in #853, each as its Linux driver declares it, down
+/// to the same Android controls: the face buttons, shoulders, both sticks, the
+/// triggers and the D-pad.
+#[test]
+fn xbox_dualsense_and_switch_pro_modes_reach_the_same_controls() {
+    use super::{DeviceId, Layout};
+    let mask = |codes: &[usize]| {
+        let word = codes.iter().fold(0u64, |w, c| w | 1 << (c - 0x100));
+        format!("{word:x} 0 0 0 0")
+    };
+    // SOUTH EAST NORTH WEST TL TR SELECT START MODE THUMBL THUMBR
+    let common = [0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13a, 0x13b, 0x13c, 0x13d, 0x13e];
+    let digital_triggers = [&common[..], &[0x138, 0x139]].concat();
+    let switch = [&digital_triggers[..], &[0x135]].concat(); // BTN_Z is Capture
+    let pad = |keys: &[usize], abs: &str, vendor, product| {
+        let mut layout = Layout::from_capabilities(&mask(keys), abs);
+        layout.apply_ids(&DeviceId { vendor, product, version: 0x8111 });
+        layout
+    };
+    let xbox = pad(&common, "3003f", 0x045e, 0x028e);
+    let dualsense = pad(&digital_triggers, "3003f", 0x054c, 0x0ce6);
+    let switch = pad(&switch, "3001b", 0x057e, 0x2009);
+
+    let sorted = |codes: &[Option<i32>]| {
+        let mut v: Vec<i32> = codes.iter().copied().flatten().collect();
+        v.sort_unstable();
+        v
+    };
+    let buttons = [96, 97, 99, 100, 102, 103, 106, 107, 108, 109, 110];
+    assert_eq!(sorted(&xbox.buttons), buttons);
+    assert_eq!(sorted(&dualsense.buttons), [96, 97, 99, 100, 102, 103, 104, 105, 106, 107, 108, 109, 110]);
+    assert_eq!(sorted(&switch.buttons), [96, 97, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110]);
+    // Sticks and hat on all three; analogue triggers (17, 18) where there are any.
+    assert_eq!(sorted(&xbox.axes), [0, 1, 11, 14, 15, 16, 17, 18]);
+    assert_eq!(xbox.axes, dualsense.axes);
+    assert_eq!(switch.axes, [0, 1, 11, 14, 15, 16].map(Some));
 }

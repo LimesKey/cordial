@@ -79,6 +79,22 @@ Added 2026-12-20, from #276.
 
 An unlisted pad keeps the letter order, which is Android's fallback too.
 
+## A pad is read from a device, so focus is Cordial's to check
+
+Added 2027-01-02, from #853.
+
+The keyboard and mouse come from the compositor, which sends them only to the focused window. joydev sends to everyone who has the node open, so until now a pad also played the game from behind another window. Now the pad is still read, so its queue does not overflow, and the engine is told nothing:
+
+- **Focus lost:** held buttons get a release, and every stick, hat and trigger that is not at rest gets a zero. The same calls go out before a disconnect, which until now released only the buttons.
+- **Focus back:** sticks, hat and triggers are sent where they are. A button still held is not, because it may have been pressed for the other window, and its release is not sent either.
+- **Unknown focus** (X11, and so gamescope and PartyDeck) counts as focused.
+
+Measured on the signed-out landing page, Roblox 2.751.0.1608 under a headless Weston, with a pipe in place of `js0` and the sysfs files of a Switch Pro Controller: with a second window in front, a held ZR and right stick were let go, and A and the D-pad moved nothing. With `CORDIAL_REPORT_FOCUS=0`, the same A press behind the other window left the landing page. Not tried with a real pad or in a game.
+
+This replaces an earlier comment in the pump that backgrounding should not drop a button press. `CORDIAL_REPORT_FOCUS=0` makes focus unknown on Wayland too.
+
+**A stick within 8% of its centre is at the centre**, and a call that repeats the last one is not made. joydev applies only the flat range the driver declares, which is small or zero, and a pad resting off centre would otherwise keep telling the engine it is in use. Past the edge the position goes through unscaled.
+
 ## Consequences
 
 - A pad's sticks work in the shape the menu measured. Whether a right-stick camera turns and a trigger accelerates is unmeasured and needs a game with a pad attached.

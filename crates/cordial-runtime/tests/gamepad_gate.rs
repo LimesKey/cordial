@@ -129,5 +129,5 @@ fn poll_child_hook() {
     // `cordial::process_env()` for a JavaVM and returns -1 without one *before*
     // it calls the pointer. Reorder that and this becomes a call to address 1.
     cordial_runtime::android::input::set_gamepad_natives(fake(1), fake(2), fake(3), fake(4), fake(5), fake(6));
-    cordial_runtime::android::gamepad::poll();
+    cordial_runtime::android::gamepad::poll(true);
 }

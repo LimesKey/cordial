@@ -10,6 +10,24 @@ Controller support is on by default. Cordial reads your pad from `/dev/input/js*
 
 Up to 0.36.1, PlayStation pads got Xbox prompts too, and Square and Triangle were swapped, as were X and Y on a Switch pad ([#276](https://github.com/luohoa97/cordial/issues/276)). The fix follows the Linux drivers and Android's key layouts; it has not been tried on a pad since.
 
+Plug the pad in or connect it over Bluetooth at any time, up to four at once. On Wayland it plays the game only while Roblox is the focused window: switch to another window and everything you were holding is let go. On X11, and so inside gamescope, Cordial cannot tell, and the pad always plays the game. To have that on Wayland too, start with `CORDIAL_REPORT_FOCUS=0`, which also stops Roblox from slowing down in the background.
+
+## If nothing happens at all
+
+First check that the game itself supports a controller, by trying the pad in Roblox's own menu. Then look in Cordial's log, or start it from a terminal. A pad that Cordial reads is named there when it connects:
+
+```
+gamepad 0: Nintendo Switch Pro Controller -> Nintendo, announcing gamepadType=0
+```
+
+If Linux has the pad and Cordial cannot read it, the log says why:
+
+- **`/dev/input/js0` is hidden from Cordial.** The Flatpak lacks the permission; see the next section.
+- **It has no `/dev/input/js` device.** The `joydev` kernel module is not loaded. `sudo modprobe joydev` loads it until you restart.
+- **`/dev/input/js0` cannot be opened**, with the system's reason.
+
+If it says none of these, Linux itself shows no controller. A pad with several modes (Switch, Xbox, DualSense) is a different controller to Linux in each one, so try another mode.
+
 ## In the Flatpak
 
 The Flatpak could not see controllers at all before the release after 0.27.0: its sandbox had no `/dev/input`. The manifest now grants `--device=input`, which exposes that directory and nothing else in `/dev`. It also exposes the event nodes of keyboards and mice, as far as your own file permissions allow, because Flatpak has no grant for the pad alone.
@@ -49,6 +67,8 @@ CORDIAL_GAMEPAD_AXES=rx=ltrigger,ry=rtrigger,z=z,rz=rz cordial
 ```
 
 The left side is the axis the pad declares (`x y z rx ry rz hat0x hat0y`), the right is what Roblox is told (`x y z rx ry rz hat_x hat_y ltrigger rtrigger`, or `none` to drop it). It applies to every pad, and a pair Cordial cannot read is named in the log and ignored. If something works, open an issue with the pad's name and the line, and it becomes an entry in Cordial's own table.
+
+If a stick drifts, or Roblox keeps switching to controller prompts on its own, the pad does not rest at its centre. Cordial ignores the first 8% of a stick's travel; `CORDIAL_GAMEPAD_DEADZONE=0.15` makes that 15%, and `0` switches it off.
 
 If none of that helps, open an issue with these lines from a terminal (use `js1` and so on for another pad):
 
