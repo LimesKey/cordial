@@ -4,9 +4,8 @@ The incidents behind [AGENTS.md](../../AGENTS.md#style)'s writing rules.
 
 ## Commits
 
-Messages were once long on purpose. Nobody scrolls a git log to find a decision,
-and somebody about to contradict one looks in `docs/adr/`. If a change needs more
-than a few lines to justify it, write the ADR and link it.
+Nobody scrolls a git log to find a decision, and somebody about to contradict one
+looks in `docs/adr/`. A decision someone might reverse gets an ADR.
 
 A commit that quotes what somebody typed in chat makes a private exchange a
 permanent public record, and reads as though the transcript were the evidence.

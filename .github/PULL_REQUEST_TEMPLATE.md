@@ -14,12 +14,7 @@ cleanly" are not measurements.
 - [ ] `cargo build --release` is warning-clean for the code I touched
 - [ ] the client still launches — repeatedly, not once
 
-## Anything you disproved
-
-If you found that something already written down is wrong — in a comment, in
-`docs/NEXT.md`, in an ADR — say so here. Several commits in this repository exist
-only to retract an earlier claim, and that is the highest-value thing a change
-can carry.
+Anything written down that is now wrong? Fix it.
 
 ## Scope check
 

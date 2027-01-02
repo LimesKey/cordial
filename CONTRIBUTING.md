@@ -58,21 +58,13 @@ A claim about this engine is worth what it was measured with.
   log line disappears with the flag set and is present without it, in the same
   session. A change that appears to work is not the same as a change that works.
 
-## Record what you disproved
+## Comments, commit messages and ADRs
 
-When you rule something out, write it down with the evidence, in the ADR it
-concerns or in `docs/analysis/`. It stops the next person spending a day on it.
+Anything written down that is now wrong? Fix it, by replacing the old text.
 
-If something already written down is wrong, **replace it** and say in the commit
-message or the ADR what was wrong. Do not stack a correction on top of the old
-text.
-
-## Comments and commit messages
-
-A comment states what is true now and why the code must be this way, usually in
-one to three sentences. Dates, reporters, earlier wrong explanations and
-measurement logs go in an ADR or `docs/analysis/`, linked in one line. A trap
-that would catch the next editor stays in the code. Commit messages are short.
+Match the surrounding code's naming and structure, not its prose. A comment says
+what is true now and why, once, usually in one to three sentences. Commit
+messages are short. An ADR is for a decision someone might reverse.
 [AGENTS.md](AGENTS.md#style) has the full rule.
 
 ## Reading the engine

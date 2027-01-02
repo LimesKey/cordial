@@ -144,32 +144,33 @@ document, it is too broad and wants splitting.
 Search `docs/adr/` for your topic, and read what it finds, before proposing
 something: `git grep -il WORD docs/adr`. **Arguing with an ADR is welcome**;
 quietly contradicting one in code is not. If a change makes an ADR wrong, update
-it in the same change, and mark the old one superseded rather than deleting its
-reasoning.
+it in the same change.
+
+Write an ADR only for a decision someone might reverse. At most about a page,
+stating the current decision; history lives in git.
 
 Before numbering a new ADR, check the open pull requests as well as `main`:
 branches have taken the same number several times.
 
 ## Style
 
-Read the surrounding file before writing and match its voice.
+Match the naming and structure of the surrounding code, not its prose. Say it
+once, plainly: no narrative, no "rather than X" defence.
 
 **Comments**
 
 - A comment states what is true now and why the code must be this way, usually
   in one to three sentences.
-- Dates, who reported it, earlier wrong explanations and measurement logs go in
-  an ADR or `docs/analysis/`, linked in one line.
-- A wrong comment is replaced, not annotated. The retraction goes in the commit
-  message or the ADR.
+- No dates, reporters or earlier explanations; history lives in git. Measurement
+  logs go in `docs/analysis/`, linked in one line.
+- A wrong comment is replaced, not annotated.
 - A trap that would catch the next editor stays in the code.
 
 British-ish prose. No emoji in code or comments. No bullet-list comment blocks.
 A comment that lies costs more than no comment.
 
 **Commit messages are short.** A subject line and a few lines of body: what
-changed, what you measured, what is still unverified. Reasoning, controls,
-alternatives and history belong in an ADR; link it.
+changed, what you measured, what is still unverified.
 
 **Do not paste the conversation into them.** No quotes from chat, chat handles
 or screenshots. Write the fact: which symptom, on what, and what the run showed.
@@ -179,10 +180,9 @@ or screenshots. Write the fact: which symptom, on what, and what the run showed.
 - **If a change makes a document wrong, fix it in the same change.**
 - **Document what exists, never what is planned.**
 - **Check the claim against the thing, not against your memory of it.**
-- **A user page says what to do; the ADR says why.** Lead with what the feature
-  does and how to use it, then what is broken. Reasoning, history, measurements
-  and retractions go in the ADR, linked in one line. Anything the reader acts on
-  stays: commands, paths, Settings labels, and `INFERRED`.
+- **A user page says what to do.** Lead with what the feature does and how to use
+  it, then what is broken. Anything the reader acts on stays: commands, paths,
+  Settings labels, and `INFERRED`.
   [`docs/plugins-overview.md`](docs/plugins-overview.md) is the model.
 - **The README has a length ceiling.** It is a short description, install, FAQ.
   Add one or two lines and link out; anything needing a paragraph needs a file.
@@ -190,7 +190,7 @@ or screenshots. Write the fact: which symptom, on what, and what the run showed.
   as generated.
 - **Release notes say what is broken**, and are addressed to somebody who just
   installed the version: what they can do and what will bite them. How it was
-  fixed goes in the commit, or an ADR. `CHANGELOG.md` stops at 0.6.0 and is kept
+  fixed goes in the commit. `CHANGELOG.md` stops at 0.6.0 and is kept
   as history.
 
 | Where | For |
