@@ -108,8 +108,9 @@ into log reports whole.
 Measured on 2027-01-02. In a Flatpak with Yama's `ptrace_scope` at 1, waiting and spinning threads
 were both read. A signed-out client on 2.751.0.1608, in a build changed to treat its OpenGL ES
 drawing as stopped, had all its 87 threads read 20 times over, a debug build taking 7 ms for
-one. It ran on for 18 seconds and exited with status 0. Not seen yet: a real freeze, Vulkan, and
-aarch64. Where Roblox draws with OpenGL ES, stopped drawing is not noticed at all.
+one. It ran on for 18 seconds and exited with status 0. Not seen yet: a real freeze, Vulkan, and Roblox on
+aarch64, where only the test has run. Where Roblox draws with OpenGL ES, stopped drawing is not
+noticed at all.
 
 ## SIGTERM and SIGINT
 
