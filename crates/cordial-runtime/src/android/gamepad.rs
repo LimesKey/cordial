@@ -211,8 +211,7 @@ struct Pad {
     /// id is INFERRED -- the dex says only `int`.
     id: i32,
     /// The `N` of `/dev/input/jsN`, which is what sysfs and the open are keyed
-    /// by. Equal to `id` when the host's nodes start at `js0`, which is why the
-    /// two were once one field.
+    /// by. Not `id`: the two are equal only when the host's nodes start at `js0`.
     node: i32,
     file: std::fs::File,
     /// False until the init burst has been counted and the capabilities declared.

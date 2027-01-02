@@ -232,8 +232,7 @@ fn push_connect(w: &Rc<Wizard>) {
     group.add(&status);
     page.add(&group);
 
-    // What fixed a missing prompt on the machine this was built on, in the
-    // order worth trying.
+    // Fixes for a missing prompt, in the order worth trying.
     let trouble = adw::PreferencesGroup::builder()
         .title("No prompt in the headset?")
         .description("Try these in order. The status above updates by itself.")

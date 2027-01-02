@@ -611,7 +611,7 @@ mod tests {
             return;
         };
         let signer = verify(&apk).expect("the shipping Roblox APK must verify");
-        // Cross-checked against an independent implementation on 2026-08-26.
+        // Cross-checked against an independent implementation.
         assert_eq!(signer.certificate_sha256.len(), 64);
         assert!(signer.certificate_sha256.chars().all(|c| c.is_ascii_hexdigit()));
     }

@@ -210,8 +210,7 @@ pub struct Gate {
     pub vendor_id: u32,
     pub driver: DriverVersion,
     /// Whether the override changed either value. The identity line says so,
-    /// because a log that read as a real NVIDIA device when it was a test
-    /// would be the broken instrument this project keeps retracting.
+    /// so that a test's log does not read as a real NVIDIA device.
     pub overridden: bool,
 }
 

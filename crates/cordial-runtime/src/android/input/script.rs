@@ -206,8 +206,7 @@ mod tests {
 
     #[test]
     fn evdev_codes_are_the_platforms_not_androids() {
-        // The one collision that hid the vocabulary bug for days: `d` is 32 in
-        // both numbering schemes. Every other letter must differ from its
+        // `d` is 32 in both numbering schemes, which can hide a mix-up. Every other letter must differ from its
         // AKEYCODE, or this table has been filled in from the wrong one.
         assert_eq!(ascii_to_evdev('d'), Some(32));
         assert_eq!(ascii_to_evdev('a'), Some(30));

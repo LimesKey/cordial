@@ -78,6 +78,19 @@ jobs:
           echo "code to test: $code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
+  comments:
+    name: Comment length
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Two commits: the pull request's merge commit and the base it is compared with.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: tools/long-comments.sh
+
   test:
     needs: scope
     if: needs.scope.outputs.code == 'true'

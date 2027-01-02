@@ -168,9 +168,9 @@ struct UpdateWindow {
     badge: gtk::Button,
     last: Rc<RefCell<Option<Checked>>>,
     installing: Rc<std::cell::Cell<bool>>,
-    /// What a press stops while this window's download runs. The one handler
-    /// reads it: a second handler for Cancel ran after this one, so each
-    /// cancel also reported a background install that did not exist.
+    /// What a press stops while this window's download runs. One handler reads
+    /// it: a second handler for Cancel would also run, and report a background
+    /// install that does not exist.
     running: Rc<RefCell<Option<std::sync::Arc<cordial_update::provider::Cancel>>>>,
     automatic: Automatic,
     /// Read at each check: this window can outlast a visit to Settings.

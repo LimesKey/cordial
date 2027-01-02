@@ -107,7 +107,7 @@ pub fn parse(body: &str) -> Result<ClientVersion, String> {
 
 #[cfg(test)]
 mod tests {
-    /// **The pair that produced the bug.** The engine writes four components
+    /// **These two must compare as one build.** The engine writes four components
     /// and the mirror three, for the same build.
     #[test]
     fn the_two_version_shapes_compare_equal_for_one_build() {

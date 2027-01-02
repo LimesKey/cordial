@@ -185,9 +185,8 @@ mod tests {
 
     #[test]
     fn repeats_are_counted_rather_than_repeated() {
-        // The behaviour that makes this readable at all: one missing callback
-        // arrived tens of thousands of times in a single session, and a report
-        // that printed it once per call would be the log it was meant to replace.
+        // One line per gap: a missing callback can arrive tens of thousands of
+        // times in a session.
         let text = render_from(&map(&[(Kind::Jni, "Class=`Foo`, Method=`bar`", 3)]));
         assert_eq!(text.matches("Class=`Foo`, Method=`bar`").count(), 1, "{text}");
         assert!(text.contains("3  Class=`Foo`, Method=`bar`"), "{text}");

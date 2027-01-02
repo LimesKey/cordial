@@ -142,8 +142,8 @@ fn a_file_descriptor_holds_the_asset_from_its_first_byte() {
 
 #[test]
 fn a_large_asset_survives_the_trip_through_a_memfd() {
-    // Large enough that a single `write` is allowed to be short, which the
-    // first version of this treated as failure and leaked the descriptor.
+    // Large enough that a single `write` is allowed to be short, which must not
+    // count as failure or leak the descriptor.
     let big: Vec<u8> = (0..16 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
     let fd = memfd_with(&big).expect("a memfd");
     let mut file = File::from(fd);

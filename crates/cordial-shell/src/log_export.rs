@@ -907,7 +907,7 @@ fn coredump_listing() -> Result<String, String> {
 
 /// Which session files to send: the one this launcher writes, then the newest.
 /// Starting Cordial while it is open writes a file of two lines and hands over to
-/// the open one, and two of those pushed the session with the games out.
+/// the open one, so two of those can push the session with the games out.
 fn chosen_sessions(current: Option<PathBuf>, newest_first: Vec<PathBuf>) -> Vec<PathBuf> {
     let others = newest_first.into_iter().filter(|path| Some(path) != current.as_ref());
     current.iter().cloned().chain(others).take(SESSION_LOGS).collect()

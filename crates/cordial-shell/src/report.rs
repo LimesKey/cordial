@@ -192,9 +192,8 @@ fn diagnostics_group(
     });
     group.add(&copy_row);
 
-    // Kept from the About dialog's Troubleshooting page, which had it and the
-    // Settings page did not: a report attached to an issue as a file survives
-    // a paste box that mangles columns.
+    // A report attached to an issue as a file survives a paste box that mangles
+    // columns.
     let save_row = adw::ActionRow::builder().title(tr("Save to a file")).build();
     let save = suffix_button(&save_row, &tr("Save…"));
     let saved = text.clone();
