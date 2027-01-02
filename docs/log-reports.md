@@ -30,6 +30,8 @@ reply to a report.
   alone, at most once a day
 - If Cordial's own window took more than 20 seconds to open, what it was doing, and whether
   variables such as `GDK_BACKEND` have one of the usual values
+- If Roblox was told to stop from outside, the process numbers of what told it and of that one's
+  parent, and whether it was Roblox's own parent, its own child or another process. No names
 - Cordial's and Roblox's versions, and how Cordial was installed
 - How many crash reports the session's log holds
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
@@ -40,6 +42,8 @@ reply to a report.
 - Whether the disk had less than 2 GB or 512 MB free, but not how much or which disk
 - Whether Roblox's files could be opened, unpacked and started, and what kind of error
   stopped it, but not where they are
+- If a profile was refused because it was in use, whether a Cordial client, the Cordial window
+  or another program held it, and whether the lock the launcher passed on was rejected
 - Whether your sign-in could be saved and read back, and what kind of error stopped it, but nothing of the
   sign-in itself
 - In VR, what stopped Roblox and where in its code, and which OpenXR calls failed, but not

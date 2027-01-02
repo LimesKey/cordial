@@ -322,6 +322,9 @@ fn launch_now_tracked(
             alert(window, noop("Roblox could not start"), &message, &[]);
         }
         Outcome::ProfileBusy(name, holder) => {
+            // For log reports, so fixed words only (ADR-101).
+            let kind = profile::holder_kind(holder.as_ref());
+            tracing::warn!(target: "launch", "Play was refused: the profile lock is held by {kind}");
             if crate::cli::playing() {
                 // 3, as `cordial-run` exits for the same refusal.
                 let refusal = profile::Error::Busy(name, holder);

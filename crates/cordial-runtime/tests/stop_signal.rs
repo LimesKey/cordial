@@ -62,6 +62,7 @@ fn before_the_pump_it_names_the_sender_and_still_ends_the_process() {
     let said = lines.next().unwrap().unwrap();
     assert!(said.starts_with(" WARN startup: SIGTERM before Roblox was running, "), "{said}");
     assert!(said.contains(&from_here()) && !said.contains('"'), "{said}");
+    assert!(said.ends_with("; sent by its parent"), "{said}");
     let names = lines.next().unwrap().unwrap();
     assert!(names.starts_with(" WARN sender: ") && names.contains(&named_here()), "{names}");
     assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
@@ -76,7 +77,7 @@ fn with_the_pump_the_first_one_asks_and_the_second_one_ends() {
     said.sort();
     let [line, names, asked] = &said[..] else { panic!("{said:?}") };
     assert!(line.starts_with(" INFO looper: SIGTERM ") && line.contains(&from_here()), "{line}");
-    assert!(!line.contains('"'), "{line}");
+    assert!(line.ends_with("; sent by its parent") && !line.contains('"'), "{line}");
     assert!(names.starts_with(" INFO sender: ") && names.contains(&named_here()), "{names}");
     assert_eq!(asked, "asked to stop");
     terminate(&child);

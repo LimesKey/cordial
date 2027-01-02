@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 mod holder;
 use holder::holder_of;
-pub use holder::{rosemary_processes, Holder};
+pub use holder::{holder_kind, rosemary_processes, Holder};
 
 unsafe extern "C" {
     fn flock(fd: c_int, operation: c_int) -> c_int;

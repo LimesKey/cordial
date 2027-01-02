@@ -99,15 +99,29 @@ fn no_server_place_device_profile_or_flag_value_is_sent() {
     }
 }
 
+#[test]
+fn what_holds_a_refused_profile_is_reported() {
+    let lines = [
+        "[game 1]  WARN launch: the profile lock is held by a Cordial client; the handed-over lock was rejected",
+        " WARN launch: Play was refused: the profile lock is held by the Cordial window",
+    ];
+    let sent = body(&session(&lines)).to_string();
+    for line in lines {
+        let said = line.split_once("WARN ").unwrap().1;
+        assert!(sent.contains(said), "{said} not in {sent}");
+    }
+}
+
 /// The two lines the runtime's `stop_signal.rs` writes for one signal.
 #[test]
 fn a_stop_signal_is_reported_without_the_names_of_who_sent_it() {
     let log = session(&[
-        "[game 1]  WARN startup: SIGTERM before Roblox was running, from process 12, child of process 10",
+        "[game 1]  WARN startup: SIGTERM before Roblox was running, from process 12, child of process 10; sent by its parent",
         "[game 1]  WARN sender: process 12 \"SecretKill\", child of process 10 \"SecretShell\"",
     ]);
     let sent = body(&log).to_string();
-    assert!(sent.contains("from process 12, child of process 10") && !sent.contains("Secret"), "{sent}");
+    assert!(sent.contains("from process 12, child of process 10; sent by its parent"), "{sent}");
+    assert!(!sent.contains("Secret"), "{sent}");
 }
 
 #[test]
