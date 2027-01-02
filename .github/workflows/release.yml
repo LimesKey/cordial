@@ -292,7 +292,7 @@ jobs:
             archlinux:*) pacman -Syu --noconfirm --needed weston mesa python openssl ttf-dejavu ;;
             fedora:*) dnf install -y --setopt=install_weak_deps=False weston dbus-daemon \
               mesa-dri-drivers mesa-libEGL mesa-libgbm libglvnd-egl libglvnd-gles libglvnd-glx \
-              libglvnd-opengl python3 openssl util-linux ca-certificates dejavu-sans-fonts ;;
+              libglvnd-opengl python3 openssl util-linux ca-certificates dejavu-sans-fonts shared-mime-info ;;
             ubuntu:*) apt-get update && apt-get install -y --no-install-recommends weston \
               dbus-daemon libegl1 libgles2 libgl1 libopengl0 libgbm1 libegl-mesa0 libgl1-mesa-dri \
               python3 openssl ca-certificates fonts-dejavu-core ;;
