@@ -354,12 +354,24 @@ pub(crate) fn engine_version(lib_dir: &str) -> Option<String> {
 /// the shell passes its claim down and a fresh lock would be refused.
 fn claim_profile(opt: &Options) -> Result<cordial_host_core::profile::Claim, String> {
     let name = opt.profile.as_deref().unwrap_or(cordial_runtime::profile::DEFAULT_NAME);
+    use cordial_host_core::profile::{holder_kind, Error, HANDED_LOCK};
+
+    // Read first, as the claim consumes it. A handed lock that was adopted is never
+    // refused, so one that was named and is refused was rejected.
+    let handed = std::env::var_os(HANDED_LOCK).is_some();
     match cordial_host_core::profile::claim_for_instance(name) {
         Ok(claim) => Ok(claim),
-        Err(e) => Err(match e.advice() {
-            // Reads as a refusal and not as a crash, with what to do about it.
-            Some(advice) => format!("{e}\n\n{advice}"),
-            None => e.to_string(),
-        }),
+        Err(e) => {
+            if let Error::Busy(_, holder) = &e {
+                // For log reports, so fixed words only (ADR-101).
+                let lock = if handed { "the handed-over lock was rejected" } else { "no lock was handed over" };
+                tracing::warn!(target: "launch", "the profile lock is held by {}; {lock}", holder_kind(holder.as_ref()));
+            }
+            Err(match e.advice() {
+                // Reads as a refusal and not as a crash, with what to do about it.
+                Some(advice) => format!("{e}\n\n{advice}"),
+                None => e.to_string(),
+            })
+        }
     }
 }

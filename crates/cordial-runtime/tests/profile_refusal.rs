@@ -25,4 +25,8 @@ fn what_holds_the_profile_is_named_outside_log_reports_only() {
     let named: Vec<&str> = said.lines().filter(|line| line.contains("profile_refusal-")).collect();
     assert!(matches!(named[..], [line] if line.contains("ERROR profile: ")), "{said}");
     assert!(said.contains("WARN launch: the profile could not be opened"), "{said}");
+    // This test process holds the lock, and no launcher handed it over. Which kind it
+    // counts as depends on the path Cargo built it at.
+    let kind = said.lines().find(|line| line.contains("WARN launch: the profile lock is held by "));
+    assert!(kind.is_some_and(|line| line.ends_with("; no lock was handed over")), "{said}");
 }
