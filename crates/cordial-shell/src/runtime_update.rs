@@ -83,6 +83,7 @@ pub fn on_launch(
                     Ok(v) => v,
                     Err(why) => {
                         tracing::warn!(target: "update", "{title}: the update check failed, keeping the installed copy: {why}");
+                        crate::download_progress::log_check_cause(&why);
                         return;
                     }
                 };

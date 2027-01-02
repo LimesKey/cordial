@@ -128,6 +128,7 @@ pub fn offer(actions: Actions, skip: &gtk::Button) -> gtk::Box {
                         return;
                     }
                     tracing::warn!(target: "update", "the AppImage was not updated: {why}");
+                    tracing::warn!(target: "launch", "{}", not_updated(&why));
                     say(&explained(&why));
                     open_page(update.upcast_ref());
                 }
@@ -135,6 +136,22 @@ pub fn offer(actions: Actions, skip: &gtk::Button) -> gtk::Box {
         });
     });
     root
+}
+
+/// A failed replacement for log reports, which leave `update` lines out (ADR-101):
+/// fixed words, as `why` can hold a path or an address.
+pub fn not_updated(why: &Failure) -> String {
+    let cause = match why {
+        Failure::Refused(_) => "refused",
+        Failure::NotWritable(_) => "cannot be replaced",
+        Failure::NoSpace => "disk full",
+        Failure::Moved => "file moved",
+        Failure::NotYet => "no AppImage yet",
+        Failure::Busy => "already updating",
+        Failure::Net(_) => cordial_host_core::cause::of(&why.to_string()),
+        Failure::Cancelled => "stopped",
+    };
+    format!("the AppImage was not updated ({cause})")
 }
 
 fn explained(why: &Failure) -> String {
@@ -173,6 +190,7 @@ pub fn start_after_exit(appimage: &Path) -> bool {
         Ok(status) if status.success() => true,
         other => {
             tracing::warn!(target: "update", "could not have the new version started: {other:?}");
+            tracing::warn!(target: "launch", "could not have the new version started");
             false
         }
     }

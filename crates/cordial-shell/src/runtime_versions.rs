@@ -389,6 +389,7 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
                     }
                     Err(why) => {
                         tracing::warn!(target: "update", "{title}: the update check failed: {why}");
+                        crate::download_progress::log_check_cause(&why);
                         show_status(&state, &tr("The update check failed"), &why)
                     }
                 }
