@@ -259,6 +259,29 @@ fn threads_with_one_name_are_still_told_apart() {
     assert!(text(&log, "stackTrace").contains(line), "{log}");
 }
 
+/// What `log_stack` in `freeze_watch.rs` writes, in a log too long to be sent whole.
+#[test]
+fn the_stack_of_a_freeze_is_sent_whole() {
+    let mut stack = vec![
+        "the engine has presented nothing for 5s after 9 frames, and the main loop is still running".to_string(),
+        "stack of the thread that presents (RBX Worker), nearest first; some may be left over from earlier calls:"
+            .into(),
+        "  libc.so.6+0x9f2c2".into(),
+        "  code generated at run time".into(),
+    ];
+    stack.extend((0..19).map(|n| format!("  libroblox.so+{:#x}", 0x0123_4567 + n * 0x1_0001)));
+    let mut log = HEADER.to_string();
+    (0..9_000).for_each(|n| log += &noise(n, "vulkan:"));
+    stack.iter().for_each(|l| log += &format!("2026-12-29T15:29:39.526-05:00 [game 1]  WARN looper: {l}\n"));
+    (9_000..20_000).for_each(|n| log += &noise(n, "vulkan:"));
+    let sent = body(&log);
+    for line in &stack {
+        assert!(text(&sent, "stackTrace").contains(&format!("WARN looper: {line}\n")), "{line} not in {sent}");
+        assert!(text(&sent, "errorMessage").contains(line.trim()), "{line} not in the summary");
+    }
+    assert_eq!(text(&sent, "errorType"), "froze: no new picture");
+}
+
 #[test]
 fn a_profile_called_main_does_not_hide_a_freeze() {
     let stuck = "[game 1]  WARN looper: the main loop has not run for 5s, so input and window events are waiting";

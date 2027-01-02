@@ -51,11 +51,16 @@ const SAMPLE_FOR: Duration = Duration::from_millis(100);
 const GLANCE_AFTER_NS: u64 = 50_000_000;
 
 /// How long drawing must have stood still, with the window in front, before the
-/// spinning threads are asked for their stacks. Well past [`STALL_SECS`],
-/// because asking interrupts a thread and a short stall often ends by itself.
-const BUSY_STACK_SECS: u32 = 30;
+/// stacks are logged. Well past [`STALL_SECS`], because asking a spinning thread
+/// interrupts it and a short stall often ends by itself, and soon enough that
+/// whoever is playing has not closed the game yet.
+const STACK_SECS: u32 = 10;
 const BUSY_PERCENT: u64 = 50;
 const MAX_BUSY_STACKS: usize = 3;
+/// Addresses logged of a stuck thread's stack, and of each other spinning one's. A
+/// log report has room for these lines and not for many more.
+const STUCK_ADDRESSES: usize = 20;
+const BUSY_ADDRESSES: usize = 8;
 
 /// The latest sample: the present it followed, whether it was only a glance, and
 /// the line to log.
@@ -152,7 +157,7 @@ impl Watch {
 
     /// A drawing stall long and visible enough to be worth interrupting threads.
     fn stuck_in_front(&self, background: bool) -> bool {
-        self.draw.reported && !self.noted_in_background && !background && self.draw.still_secs >= BUSY_STACK_SECS
+        self.draw.reported && !self.noted_in_background && !background && self.draw.still_secs >= STACK_SECS
     }
 }
 
@@ -227,7 +232,7 @@ fn log_threads() {
 }
 
 /// The threads running for at least [`BUSY_PERCENT`] of the sample, busiest
-/// first. Only running ones: a signal can make a wait return early.
+/// first.
 fn spinning(
     before: &BTreeMap<u32, Thread>,
     after: &BTreeMap<u32, Thread>,
@@ -246,41 +251,38 @@ fn spinning(
     busy
 }
 
-/// `thread_stack` borrows `SIGUSR2` for the length of one capture. The engine's
-/// `sigaction` reaches glibc's, so a handler of its own would show here.
-fn sigusr2_unused() -> bool {
-    // SAFETY: a zeroed `sigaction` is a valid out-parameter.
-    let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
-    // SAFETY: a null new action only queries.
-    let rc = unsafe { libc::sigaction(libc::SIGUSR2, std::ptr::null(), &mut current) };
-    rc == 0 && matches!(current.sa_sigaction, libc::SIG_DFL | libc::SIG_IGN)
+/// Lines that can go in a log report: a library's file name and offsets, and no other
+/// addresses.
+fn log_stack(tid: u32, who: &str, most: usize) {
+    let Some(places) = crate::crash_handler::thread_places(tid, most) else {
+        tracing::warn!(target: "looper", "where {who} is could not be read");
+        return;
+    };
+    tracing::warn!(target: "looper", "stack of {who}, nearest first; some may be left over from earlier calls:");
+    for place in places {
+        tracing::warn!(target: "looper", "  {place}");
+    }
 }
 
-/// Where each spinning thread is. Frames are a library's file name and offsets,
-/// so the lines can go in a log report.
-fn log_busy_stacks() {
+/// Where the thread that presents is, the main one if its loop is `stopped` too, and
+/// each spinning one.
+fn log_stacks(stopped: Option<u32>) {
+    let presenter = Some(super::hitch::presenter()).filter(|tid| *tid != 0);
+    let stopped = stopped.filter(|tid| Some(*tid) != presenter);
+    for (tid, what) in [(presenter, "the thread that presents"), (stopped, "the main thread")] {
+        let Some(tid) = tid else { continue };
+        let name = std::fs::read_to_string(format!("/proc/self/task/{tid}/comm")).unwrap_or_default();
+        log_stack(tid, &format!("{what} ({})", name.trim()), STUCK_ADDRESSES);
+    }
     // SAFETY: `sysconf` with a valid name has no preconditions.
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
     let before = threads();
     let at = Instant::now();
     std::thread::sleep(Duration::from_secs(1));
     let busy = spinning(&before, &threads(), hz * at.elapsed().as_millis() as u64 / 1000);
-    if busy.is_empty() {
-        return;
-    }
-    if !sigusr2_unused() {
-        tracing::warn!(target: "looper", "SIGUSR2 has a handler already, so no stacks of busy threads are taken");
-        return;
-    }
     for (tid, percent, name) in busy {
-        match thread_stack(i64::from(tid)) {
-            Some(frames) => {
-                tracing::warn!(target: "looper", "stack of {name} at {percent}% CPU, innermost first:");
-                for frame in frames {
-                    tracing::warn!(target: "looper", "  {frame}");
-                }
-            }
-            None => tracing::warn!(target: "looper", "{name} at {percent}% CPU did not answer a request for its stack"),
+        if ![presenter, stopped].contains(&Some(tid)) {
+            log_stack(tid, &format!("{name} at {percent}% CPU"), BUSY_ADDRESSES);
         }
     }
 }
@@ -458,7 +460,7 @@ pub fn start(presents_expected: bool) -> Guard {
             stacked &= watch.draw.reported;
             if !stacked && watch.stuck_in_front(s.background) {
                 stacked = true;
-                log_busy_stacks();
+                log_stacks(watch.pump.reported.then_some(main_tid as u32));
             }
         }
     });
@@ -621,10 +623,10 @@ mod tests {
     #[test]
     fn stacks_wait_for_a_long_stall_in_front() {
         let (mut w, mut s) = running();
-        for secs in 1..=BUSY_STACK_SECS {
+        for secs in 1..=STACK_SECS {
             s.pump_ticks += 20;
             w.observe(s, 1);
-            assert_eq!(w.stuck_in_front(false), secs >= BUSY_STACK_SECS, "at {secs}s");
+            assert_eq!(w.stuck_in_front(false), secs >= STACK_SECS, "at {secs}s");
         }
         assert!(!w.stuck_in_front(true));
     }

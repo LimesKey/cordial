@@ -35,7 +35,8 @@ Three things keep it there, and a change to any of them needs this record change
 
 - No plugin, setting or message can reach the handler or supply one.
 - It does not return to the engine, unlike `old_cpu`'s `SIGILL` handler, which
-  exists to do that and stays in front of this one where it is needed.
+  exists to do that and stays in front of this one where it is needed, and the signal
+  for [a freeze](#a-freeze-uses-the-same-scan), which notes two registers.
 - The engine's own `sigaction` calls are obeyed. If a Roblox build installs a
   crash handler, that one wins and this report is lost. The x86-64 engine
   2.749.0.1427 installed none in 75 seconds signed out: it only set `SIGPIPE`.
@@ -69,15 +70,47 @@ allocation, no locks and no `tracing`. That is also why it has its own reader of
 loaded.
 
 The stack is scanned for code addresses rather than unwound. glibc's
-`backtrace()` can take the loader's lock, and `INFERRED`, it would stop at the
-first engine frame, because it only finds unwind tables for libraries glibc
-loaded. The scan can list an address left over from
-an earlier call, and the report says so.
+`backtrace()` can take the loader's lock, and it stops at the first frame of a library glibc
+did not load, as the engine is, because it has no unwind table for it
+(`crates/cordial-runtime/tests/stuck_thread.rs`). The scan can list an address
+left over from an earlier call, and the report says so.
 
 The report stays in the user's own log until they share it. If they turned on
 [log reports](ADR-101-log-reports-are-opt-in-and-filtered.md), it is sent without the
 registers. A register can hold up to eight bytes of anything, part of a typed password
 included; that was judged a fair price for knowing which pointer was bad.
+
+## A freeze uses the same scan
+
+When nothing has been drawn for 10 seconds with the window in front, `freeze_watch.rs` logs
+the same kind of list, once per freeze: 20 addresses for the thread that presents, 20 for the
+main thread if its loop stopped too, and 8 for each of up to three others that use half a core
+or more. Up to 0.37.10 only spinning threads were asked, after 30 seconds and with
+`backtrace()`, and none of 122 log reports had a stack in it.
+
+This reads a stack in a game that may go on, so it does less:
+
+- The freeze watch's own thread reads, through `/proc/self/mem`, which returns an error where
+  memory is not mapped. Nothing is read while frames arrive.
+- A waiting thread is not touched. `/proc/self/task/<tid>/syscall` has its stack pointer and
+  program counter, and the kernel lets a process read its own threads' without asking Yama or
+  another security module.
+- A running thread has no such line, and gets `SIGUSR2`. The handler notes two registers and
+  returns. None is sent if the engine has a handler of its own for it. If the thread starts to
+  wait just before the signal arrives, that wait can end early with `EINTR`. One that blocks
+  signals, as llvmpipe's do, gives no stack while it runs.
+- It takes none of the loader's locks, so a thread stuck while it holds one is still reported.
+  That is why no function names of system libraries are given.
+
+An address outside every file is written as what it is, without the number, as these lines go
+into log reports whole.
+
+Measured on 2027-01-02. In a Flatpak with Yama's `ptrace_scope` at 1, waiting and spinning threads
+were both read. A signed-out client on 2.751.0.1608, in a build changed to treat its OpenGL ES
+drawing as stopped, had all its 87 threads read 20 times over, a debug build taking 7 ms for
+one. It ran on for 18 seconds and exited with status 0. Not seen yet: a real freeze, Vulkan, and Roblox on
+aarch64, where only the test has run. Where Roblox draws with OpenGL ES, stopped drawing is not
+noticed at all.
 
 ## SIGTERM and SIGINT
 

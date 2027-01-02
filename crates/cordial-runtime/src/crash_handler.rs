@@ -10,6 +10,7 @@
 use std::cell::UnsafeCell;
 use std::ffi::{c_int, c_void};
 use std::fmt::Write;
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::OnceLock;
 
@@ -127,6 +128,55 @@ fn scheduling() -> &'static str {
     }
 }
 
+/// Where a thread of this process is, and then up to `most` code addresses from its
+/// stack, nearest first: what a crash report says of the thread that crashed, for one
+/// that is stuck. `None` if the thread is gone or did not answer. Not for a signal
+/// handler, and for one caller at a time.
+///
+/// It takes none of the loader's locks, which the stuck thread may hold.
+pub fn thread_places(tid: u32, most: usize) -> Option<Vec<String>> {
+    let (pc, sp) = stopped_at(tid)?;
+    let memory = std::fs::File::open("/proc/self/mem").ok()?;
+    let mut scratch = Box::new(Scratch::new());
+    let Scratch { chunk, line, modules, .. } = &mut *scratch;
+    let stack = modules.read(sp, chunk, line);
+    let mut addresses = vec![pc];
+    modules.on_stack(memory.as_raw_fd(), stack, chunk, most, |address| addresses.push(address));
+    let place = |address| {
+        let mut text = Text::new();
+        modules.describe(address, &mut text);
+        let text = String::from_utf8_lossy(text.as_bytes()).into_owned();
+        // One in no file cannot be looked up, and could be a piece of something typed.
+        match text.split_once(", ") {
+            Some((address, what)) if address.starts_with("0x") => what.to_string(),
+            _ => text,
+        }
+    };
+    Some(addresses.into_iter().map(place).collect())
+}
+
+/// The program counter and stack pointer of a thread. The kernel gives both for one
+/// that waits, and lets a thread read its own process's wherever it runs. Only one
+/// that keeps running is sent a signal, as that can make a wait return early.
+fn stopped_at(tid: u32) -> Option<(usize, usize)> {
+    for _ in 0..5 {
+        let text = std::fs::read_to_string(format!("/proc/self/task/{tid}/syscall")).ok()?;
+        if text.trim_end() != "running" {
+            return waiting_at(&text);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    cordial_host_core::startup_watch::interrupted_at(i64::from(tid))
+}
+
+/// The last two fields of `/proc/<pid>/syscall` are the stack pointer and the program
+/// counter, whether the thread waits in a system call or not.
+fn waiting_at(text: &str) -> Option<(usize, usize)> {
+    let mut last = text.split_whitespace().rev().map(|n| usize::from_str_radix(n.strip_prefix("0x")?, 16).ok());
+    let (pc, sp) = (last.next()??, last.next()??);
+    Some((pc, sp))
+}
+
 extern "C" fn on_crash(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     // SAFETY: plain syscall, no pointers.
     let tid = unsafe { libc::syscall(libc::SYS_gettid) } as c_int;
@@ -206,47 +256,21 @@ unsafe fn report(signal: c_int, info: &libc::siginfo_t, context: &libc::ucontext
     let _ = write!(out, "    at ");
     scratch.modules.describe(pc, out);
     let _ = writeln!(out);
-    // Through `/proc/self/mem`, which fails where a plain read would fault: a
-    // `madvise`d guard page shows in the map as part of a stack.
     // SAFETY: a NUL-terminated path.
     let memory = unsafe { libc::open(c"/proc/self/mem".as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
-    let (mut at, end) = (stack.0 & !7, stack.1.min(stack.0.saturating_add(STACK_BYTES)));
-    let (mut found, mut last, mut seen) = (0, 0, false);
-    while at < end && found < MAX_CALLERS {
-        let page_end = (at | 0xfff) + 1;
-        let want = page_end.min(end) - at;
-        // SAFETY: `want` is at most one page, which `chunk` holds. A bad
-        // `memory` fails the read.
-        let got = unsafe { libc::pread(memory, scratch.chunk.as_mut_ptr().cast(), want, at as libc::off_t) };
-        at = page_end;
-        if got <= 0 {
-            // The guard page below the stack is to be skipped, and the one
-            // above it belongs to somebody else.
-            if seen {
-                break;
-            }
-            continue;
+    let mut found = false;
+    scratch.modules.on_stack(memory, stack, &mut scratch.chunk, MAX_CALLERS, |address| {
+        if !found {
+            let _ = writeln!(
+                out,
+                "    code addresses on its stack, nearest first; some may be left over from earlier calls"
+            );
         }
-        seen = true;
-        for word in scratch.chunk[..got as usize].as_chunks::<8>().0 {
-            let word = usize::from_ne_bytes(*word);
-            // A deep recursion is one address over and over.
-            if word == last || found == MAX_CALLERS || scratch.modules.find(word).is_none() {
-                continue;
-            }
-            last = word;
-            if found == 0 {
-                let _ = writeln!(
-                    out,
-                    "    code addresses on its stack, nearest first; some may be left over from earlier calls"
-                );
-            }
-            let _ = write!(out, "      ");
-            scratch.modules.describe(word, out);
-            let _ = writeln!(out);
-            found += 1;
-        }
-    }
+        found = true;
+        let _ = write!(out, "      ");
+        scratch.modules.describe(address, out);
+        let _ = writeln!(out);
+    });
     let _ = writeln!(out, "*** end of crash report ***");
     out.flush();
 }
@@ -296,12 +320,7 @@ fn registers(context: &libc::ucontext_t, out: &mut Text) -> (usize, usize) {
 struct Shared(UnsafeCell<Scratch>);
 // SAFETY: only `report` touches it, and `REPORTER` lets one thread in, once.
 unsafe impl Sync for Shared {}
-static SCRATCH: Shared = Shared(UnsafeCell::new(Scratch {
-    text: Text { bytes: [0; 4096], len: 0 },
-    chunk: [0; 4096],
-    line: [0; 4352],
-    modules: Modules { all: [Module { start: 0, end: 0, base: 0, name: [0; 40], name_len: 0 }; 768], len: 0 },
-}));
+static SCRATCH: Shared = Shared(UnsafeCell::new(Scratch::new()));
 
 struct Scratch {
     text: Text,
@@ -309,6 +328,17 @@ struct Scratch {
     /// A maps line: about 75 bytes and then a path, which can be PATH_MAX.
     line: [u8; 4352],
     modules: Modules,
+}
+
+impl Scratch {
+    const fn new() -> Self {
+        Scratch {
+            text: Text { bytes: [0; 4096], len: 0 },
+            chunk: [0; 4096],
+            line: [0; 4352],
+            modules: Modules { all: [Module { start: 0, end: 0, base: 0, name: [0; 40], name_len: 0 }; 768], len: 0 },
+        }
+    }
 }
 
 /// Text that goes out in one `write`, which is what keeps other threads' lines
@@ -421,6 +451,48 @@ impl Modules {
         self.all[..self.len].iter().find(|m| (m.start..m.end).contains(&address))
     }
 
+    /// Give `each` up to `most` code addresses from `stack`, lowest first. `memory` is
+    /// `/proc/self/mem`, which fails where a plain read would fault: a `madvise`d guard
+    /// page shows in the map as part of a stack.
+    fn on_stack(
+        &self,
+        memory: c_int,
+        stack: (usize, usize),
+        chunk: &mut [u8; 4096],
+        most: usize,
+        mut each: impl FnMut(usize),
+    ) {
+        let (mut at, end) = (stack.0 & !7, stack.1.min(stack.0.saturating_add(STACK_BYTES)));
+        let (mut found, mut last, mut seen) = (0, 0, false);
+        while at < end && found < most {
+            let page_end = (at | 0xfff) + 1;
+            let want = page_end.min(end) - at;
+            // SAFETY: `want` is at most one page, which `chunk` holds. A bad
+            // `memory` fails the read.
+            let got = unsafe { libc::pread(memory, chunk.as_mut_ptr().cast(), want, at as libc::off_t) };
+            at = page_end;
+            if got <= 0 {
+                // The guard page below the stack is to be skipped, and the one
+                // above it belongs to somebody else.
+                if seen {
+                    break;
+                }
+                continue;
+            }
+            seen = true;
+            for word in chunk[..got as usize].as_chunks::<8>().0 {
+                let word = usize::from_ne_bytes(*word);
+                // A deep recursion is one address over and over.
+                if word == last || found == most || self.find(word).is_none() {
+                    continue;
+                }
+                last = word;
+                found += 1;
+                each(word);
+            }
+        }
+    }
+
     /// `libroblox.so+0x1234`, or the address and what is wrong with it.
     fn describe(&self, address: usize, out: &mut Text) {
         let _ = match self.find(address) {
@@ -484,5 +556,47 @@ mod tests {
         let named = parse(b"7f00-7f10 r-xp 00000000 00:00 0   [anon:a/b]").unwrap();
         assert!(!named.is_file && named.name == b"[anon:a/b]");
         assert!(parse(b"").is_none() && parse(b"nonsense").is_none());
+    }
+
+    #[test]
+    fn where_a_thread_waits_is_the_end_of_its_syscall_line() {
+        let futex = "202 0x7f01 0x189 0x0 0x0 0x0 0xffffffff 0x7ffc51fadb38 0x7eff6af5224b\n";
+        assert_eq!(waiting_at(futex), Some((0x7eff6af5224b, 0x7ffc51fadb38)));
+        assert_eq!(waiting_at("-1 0x7ffc51fadb38 0x7eff6af5224b\n"), Some((0x7eff6af5224b, 0x7ffc51fadb38)));
+        assert!(waiting_at("").is_none() && waiting_at("running\n").is_none());
+    }
+
+    #[test]
+    fn a_stack_that_goes_away_is_read_up_to_the_hole() {
+        let memory = std::fs::File::open("/proc/self/mem").unwrap();
+        // SAFETY: a new private mapping of three pages.
+        let pages = unsafe {
+            let (prot, flags) = (libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS);
+            libc::mmap(std::ptr::null_mut(), 3 * 4096, prot, flags, -1, 0)
+        };
+        assert_ne!(pages, libc::MAP_FAILED);
+        let code = [0x5000_usize, 0x5008, 0x5010];
+        for (n, address) in code.into_iter().enumerate() {
+            // SAFETY: the middle of each page, which is writable and nobody else's.
+            unsafe { pages.cast::<usize>().add(n * 512 + 100).write(address) };
+        }
+        let mut scratch = Box::new(Scratch::new());
+        let Scratch { chunk, modules, .. } = &mut *scratch;
+        modules.all[0] = Module { start: 0x5000, end: 0x6000, base: 0x5000, name: [0; 40], name_len: 0 };
+        modules.len = 1;
+        let mut read = |most| {
+            let mut found = Vec::new();
+            let stack = (pages as usize, pages as usize + 3 * 4096);
+            modules.on_stack(memory.as_raw_fd(), stack, chunk, most, |address| found.push(address));
+            found
+        };
+        assert_eq!(read(9), code);
+        assert_eq!(read(2), code[..2]);
+        // SAFETY: the middle page of the three, which nothing points into.
+        assert_eq!(unsafe { libc::munmap(pages.byte_add(4096), 4096) }, 0);
+        assert_eq!(read(9), code[..1]);
+        // SAFETY: what is left of the mapping.
+        unsafe { libc::munmap(pages, 3 * 4096) };
+        assert!(read(9).is_empty());
     }
 }
