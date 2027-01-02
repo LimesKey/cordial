@@ -26,6 +26,7 @@ use layout::{
 };
 
 mod layout;
+mod missing;
 
 /// On by default; `CORDIAL_GAMEPAD=0` turns it off. A wrong `gamepadType` only
 /// draws the wrong glyphs, and `CORDIAL_GAMEPAD_TYPE` overrides it (the launch
@@ -86,15 +87,20 @@ pub fn current_enabled() -> bool {
 /// sends what an unplug sends, and only for announced pads: disconnecting an id
 /// the engine never heard of has no reason to be safe.
 ///
-/// `button` and `disconnect` are parameters so the test needs no engine.
-fn withdraw(pads: &mut Vec<Pad>, mut button: impl FnMut(i32, i32, i32), mut disconnect: impl FnMut(i32)) -> usize {
+/// The three callbacks are parameters so the test needs no engine.
+fn withdraw(
+    pads: &mut Vec<Pad>,
+    mut button: impl FnMut(i32, i32, i32),
+    mut axis: impl FnMut(i32, AxisCall),
+    mut disconnect: impl FnMut(i32),
+) -> usize {
     let mut sent = 0;
     for mut pad in pads.drain(..) {
         if pad.announced {
             // The device still exists and Cordial only stops reading it, so the
             // kernel sends no release for held buttons and the engine would keep
             // them down (INFERRED that it holds them across a disconnect).
-            release_held(&mut pad, &mut button);
+            let_go(&mut pad, &mut button, &mut axis);
             disconnect(pad.id);
             sent += 1;
         }
@@ -102,8 +108,21 @@ fn withdraw(pads: &mut Vec<Pad>, mut button: impl FnMut(i32, i32, i32), mut disc
     sent
 }
 
-/// Send a release for every button this pad still has down. Called on every path
-/// that drops a pad, before the disconnect. An unplug's own releases from the
+/// Put everything the engine was told about this pad back to rest: a release for
+/// each held button and a zero for each stick, hat and trigger that is not there.
+/// For a pad that is going away, before its disconnect, and for a window that has
+/// lost focus.
+fn let_go(pad: &mut Pad, button: &mut impl FnMut(i32, i32, i32), axis: &mut impl FnMut(i32, AxisCall)) {
+    release_held(pad, button);
+    // While muted the engine already has every axis at rest.
+    if !pad.muted {
+        for call in pad.sticks.calls() {
+            axis(pad.id, AxisCall { x: 0.0, y: 0.0, z: 0.0, ..call });
+        }
+    }
+}
+
+/// Send a release for every button this pad still has down. An unplug's own releases from the
 /// kernel are not guaranteed to be readable, since joydev fails every read once
 /// the device is gone, and closing the file sends none.
 fn release_held(pad: &mut Pad, button: &mut impl FnMut(i32, i32, i32)) {
@@ -209,7 +228,10 @@ struct Pad {
     /// The joydev button indices the engine has been told are down, one bit each,
     /// so the releases can be sent when Cordial drops the pad (see
     /// [`release_held`]).
-    held: u32,
+    held: u64,
+    /// The window is not focused, so the engine is told nothing. The device is
+    /// still read, as its queue would overflow, and `sticks` still follows it.
+    muted: bool,
 }
 
 static PADS: std::sync::Mutex<Vec<Pad>> = std::sync::Mutex::new(Vec::new());
@@ -311,19 +333,51 @@ struct AxisState {
     right: (f32, f32),
     /// The two halves of a hat, which Linux reports as two axes.
     hat: (f32, f32),
+    /// Left and right, `0.0..=1.0`.
+    triggers: (f32, f32),
+}
+
+/// How far a stick must leave the centre before it counts, as a fraction of its
+/// travel. A worn or cheap pad never reads quite zero at rest, and each of those
+/// readings would tell Roblox the controller is in use. Beyond it the position is
+/// passed on unchanged, so games see what the pad reports.
+const DEADZONE: f32 = 0.08;
+
+/// The deadzone in force: `CORDIAL_GAMEPAD_DEADZONE`, or [`DEADZONE`].
+fn deadzone() -> f32 {
+    static ZONE: OnceLock<f32> = OnceLock::new();
+    *ZONE.get_or_init(|| {
+        let Ok(v) = std::env::var("CORDIAL_GAMEPAD_DEADZONE") else { return DEADZONE };
+        parse_deadzone(&v).unwrap_or_else(|| {
+            tracing::warn!(
+                target: "input::gamepad",
+                "CORDIAL_GAMEPAD_DEADZONE={v} is not a number from 0 to 0.9; using {DEADZONE}"
+            );
+            DEADZONE
+        })
+    })
+}
+
+fn parse_deadzone(v: &str) -> Option<f32> {
+    v.trim().parse().ok().filter(|z| (0.0..=0.9).contains(z))
+}
+
+/// A stick's position with the centre flattened. Round rather than per axis, so a
+/// push to one side keeps the little it has of the other.
+fn outside_deadzone((x, y): (f32, f32), zone: f32) -> (f32, f32) {
+    if x.hypot(y) < zone {
+        (0.0, 0.0)
+    } else {
+        (x, y)
+    }
 }
 
 impl AxisState {
-    /// Fold one axis movement in and say what to tell the engine, or `None` for
-    /// an axis it has no use for. `value` is `-1.0..=1.0` as joydev scales it.
-    ///
-    /// The conventions are the engine's (ADR-064). A stick's y is positive up, so
-    /// Android's is negated. A hat is read from z (positive is right or up), and
-    /// up also needs x or y non-zero beside it, which carrying the hat's own x and
-    /// y provides; why is not understood. INFERRED: the right stick follows the
-    /// left, and a trigger is read from z as `0.0..=1.0`, rescaled from joydev's
-    /// `-1.0` rest.
+    /// Fold one axis movement in and say what to tell the engine: `None` for an
+    /// axis it has no use for, and for a movement that changes nothing it was
+    /// told. `value` is `-1.0..=1.0` as joydev scales it.
     fn apply(&mut self, axis: i32, value: f32) -> Option<AxisCall> {
+        let before = self.call_for(axis);
         let v = value.clamp(-1.0, 1.0);
         match axis {
             AXIS_X => self.left.0 = v,
@@ -332,17 +386,48 @@ impl AxisState {
             AXIS_RZ => self.right.1 = v,
             AXIS_HAT_X => self.hat.0 = v,
             AXIS_HAT_Y => self.hat.1 = v,
-            AXIS_LTRIGGER | AXIS_RTRIGGER => {
-                return Some(AxisCall { axis, x: 0.0, y: 0.0, z: (v + 1.0) / 2.0 });
-            }
+            AXIS_LTRIGGER => self.triggers.0 = (v + 1.0) / 2.0,
+            AXIS_RTRIGGER => self.triggers.1 = (v + 1.0) / 2.0,
             _ => return None,
         }
+        let now = self.call_for(axis);
+        if now == before {
+            None
+        } else {
+            now
+        }
+    }
+
+    /// The call that tells the engine where the input behind `axis` is.
+    ///
+    /// The conventions are the engine's (ADR-064). A stick's y is positive up, so
+    /// Android's is negated. A hat is read from z (positive is right or up), and
+    /// up also needs x or y non-zero beside it, which carrying the hat's own x and
+    /// y provides; why is not understood. The right stick follows the left.
+    /// A trigger is read from z; INFERRED: as `0.0..=1.0`, rescaled from joydev's
+    /// `-1.0` rest.
+    fn call_for(&self, axis: i32) -> Option<AxisCall> {
+        let stick = |axis, position| {
+            let (x, y) = outside_deadzone(position, deadzone());
+            AxisCall { axis, x, y: flip(y), z: 0.0 }
+        };
         Some(match axis {
-            AXIS_X | AXIS_Y => AxisCall { axis: AXIS_X, x: self.left.0, y: flip(self.left.1), z: 0.0 },
-            AXIS_Z | AXIS_RZ => AxisCall { axis: AXIS_Z, x: self.right.0, y: flip(self.right.1), z: 0.0 },
+            AXIS_X | AXIS_Y => stick(AXIS_X, self.left),
+            AXIS_Z | AXIS_RZ => stick(AXIS_Z, self.right),
             AXIS_HAT_X => AxisCall { axis, x: self.hat.0, y: self.hat.1, z: self.hat.0 },
-            _ => AxisCall { axis, x: self.hat.0, y: self.hat.1, z: flip(self.hat.1) },
+            AXIS_HAT_Y => AxisCall { axis, x: self.hat.0, y: self.hat.1, z: flip(self.hat.1) },
+            AXIS_LTRIGGER => AxisCall { axis, x: 0.0, y: 0.0, z: self.triggers.0 },
+            AXIS_RTRIGGER => AxisCall { axis, x: 0.0, y: 0.0, z: self.triggers.1 },
+            _ => return None,
         })
+    }
+
+    /// The calls for every input that is not at rest.
+    fn calls(&self) -> impl Iterator<Item = AxisCall> {
+        [AXIS_X, AXIS_Z, AXIS_HAT_X, AXIS_HAT_Y, AXIS_LTRIGGER, AXIS_RTRIGGER]
+            .into_iter()
+            .filter_map(|axis| self.call_for(axis))
+            .filter(|c| (c.x, c.y, c.z) != (0.0, 0.0, 0.0))
     }
 }
 
@@ -351,10 +436,16 @@ fn axis_call(layout: &Layout, sticks: &mut AxisState, index: u8, value: i16) -> 
     sticks.apply(layout.axis(index)?, value as f32 / JS_AXIS_MAX)
 }
 
-/// Send one axis movement as the call the engine reads it as. See [`AxisState`].
-fn send_axis(id: i32, index: u8, value: i16, layout: &Layout, sticks: &mut AxisState) {
-    if let Some(c) = axis_call(layout, sticks, index, value) {
-        input::deliver_gamepad_axis(id, c.axis, c.x, c.y, c.z);
+fn send_call(id: i32, c: AxisCall) {
+    input::deliver_gamepad_axis(id, c.axis, c.x, c.y, c.z);
+}
+
+/// Follow one axis movement, and tell the engine unless the pad is muted.
+fn send_axis(pad: &mut Pad, index: u8, value: i16) {
+    if let Some(call) = axis_call(&pad.layout, &mut pad.sticks, index, value)
+        && !pad.muted
+    {
+        send_call(pad.id, call);
     }
 }
 
@@ -568,9 +659,7 @@ fn drain(pad: &mut Pad) -> bool {
                         // waits its turn; after it, this is joydev re-sending
                         // the pad's state because the queue overflowed.
                         match replay_init(pad.held, index, value) {
-                            Some((k, index, value)) if pad.announced => {
-                                dispatch(pad.id, k, index, value, &pad.layout, &mut pad.sticks, &mut pad.held)
-                            }
+                            Some((k, index, value)) if pad.announced => dispatch(pad, k, index, value),
                             Some(record) => deferred.push(record),
                             None => {}
                         }
@@ -585,12 +674,10 @@ fn drain(pad: &mut Pad) -> bool {
                             Some(AXIS_X | AXIS_Y | AXIS_Z | AXIS_RZ | AXIS_HAT_X | AXIS_HAT_Y)
                         );
                         if pad.announced && stick_or_hat {
-                            send_axis(pad.id, index, value, &pad.layout, &mut pad.sticks);
+                            send_axis(pad, index, value);
                         }
                     }
-                    (false, k) if pad.announced => {
-                        dispatch(pad.id, k, index, value, &pad.layout, &mut pad.sticks, &mut pad.held)
-                    }
+                    (false, k) if pad.announced => dispatch(pad, k, index, value),
                     (false, k) => deferred.push((k, index, value)),
                     _ => {}
                 }
@@ -608,7 +695,7 @@ fn drain(pad: &mut Pad) -> bool {
         announce(pad.id, pad.node, init_buttons, init_axes, &pad.layout);
         pad.announced = true;
         for (k, index, value) in deferred {
-            dispatch(pad.id, k, index, value, &pad.layout, &mut pad.sticks, &mut pad.held);
+            dispatch(pad, k, index, value);
         }
     } else if !pad.announced && !deferred.is_empty() {
         // Events from a device that never sent the init burst joydev queues at
@@ -627,25 +714,52 @@ fn drain(pad: &mut Pad) -> bool {
     true
 }
 
-fn dispatch(id: i32, kind: u8, index: u8, value: i16, layout: &Layout, sticks: &mut AxisState, held: &mut u32) {
+fn dispatch(pad: &mut Pad, kind: u8, index: u8, value: i16) {
     match kind {
-        JS_EVENT_BUTTON => {
-            if let Some(code) = layout.button(index) {
+        // A press made while another window was in front was never sent, so its
+        // release must not be either: `replay_init` says which ones are news.
+        JS_EVENT_BUTTON if !pad.muted && replay_init(pad.held, index, value).is_some() => {
+            if let Some(code) = pad.layout.button(index) {
                 let down = value != 0;
-                track_button(held, index, down);
-                input::deliver_gamepad_button(id, code, if down { ACTION_DOWN } else { ACTION_UP });
+                track_button(&mut pad.held, index, down);
+                input::deliver_gamepad_button(pad.id, code, if down { ACTION_DOWN } else { ACTION_UP });
             }
         }
-        JS_EVENT_AXIS => send_axis(id, index, value, layout, sticks),
+        JS_EVENT_AXIS => send_axis(pad, index, value),
         _ => {}
     }
 }
 
+/// One tick of one pad: let go of it if the window lost focus, read what it has
+/// queued, and give the engine the sticks back if focus returned. A button held
+/// across the return stays up until it is pressed again, as it may have been
+/// pressed for the other window. Returns false when the device has gone.
+fn tick(
+    pad: &mut Pad,
+    focused: bool,
+    button: &mut impl FnMut(i32, i32, i32),
+    axis: &mut impl FnMut(i32, AxisCall),
+) -> bool {
+    if !focused && !pad.muted {
+        let_go(pad, button, axis);
+        pad.muted = true;
+    }
+    if !drain(pad) {
+        return false;
+    }
+    if focused && pad.muted {
+        pad.muted = false;
+        pad.sticks.calls().for_each(|call| axis(pad.id, call));
+    }
+    true
+}
+
 /// Record what the engine has just been told about one button. It follows the
 /// event actually sent, so a button the layout cannot name is never released
-/// later either. Indices past 31 are not tracked; no pad here has that many.
-fn track_button(held: &mut u32, index: u8, down: bool) {
-    let Some(bit) = 1u32.checked_shl(index.into()) else {
+/// later either. Indices past 63 are not tracked; no button with an Android code
+/// is that far along.
+fn track_button(held: &mut u64, index: u8, down: bool) {
+    let Some(bit) = 1u64.checked_shl(index.into()) else {
         return;
     };
     if down {
@@ -655,8 +769,8 @@ fn track_button(held: &mut u32, index: u8, down: bool) {
     }
 }
 
-/// The button event an init-burst record calls for, if it disagrees with what
-/// the engine has been told.
+/// The button event a record calls for, if it disagrees with what the engine has
+/// been told. The init burst is the reason it exists.
 ///
 /// A button held when the device opens is really held. The burst can also come
 /// back later: when a stalled pump lets joydev's 64-record queue fill, it drops
@@ -664,21 +778,25 @@ fn track_button(held: &mut u32, index: u8, down: bool) {
 /// dropped ones exists nowhere else. The same is true of a stick or hat, which
 /// sends nothing more once at rest, so `drain` follows those. Triggers are left
 /// out: at rest they read as full scale on some pads.
-fn replay_init(held: u32, index: u8, value: i16) -> Option<(u8, u8, i16)> {
-    let told_down = 1u32.checked_shl(index.into()).is_some_and(|bit| held & bit != 0);
+fn replay_init(held: u64, index: u8, value: i16) -> Option<(u8, u8, i16)> {
+    let told_down = 1u64.checked_shl(index.into()).is_some_and(|bit| held & bit != 0);
     ((value != 0) != told_down).then_some((JS_EVENT_BUTTON, index, value))
 }
 
 /// One tick's worth of gamepad, called from [`super::looper::pump`]. With no pad
 /// attached it only lists `/dev/input` every [`RESCAN`].
 ///
+/// `focused` is whether the window has focus, or may have (`backend_focused` does
+/// not know on X11). A pad is read from a device and not from the compositor, so
+/// without it a press meant for another window would also play the game.
+///
 /// It does not feed the engine's idle throttle: whether a gamepad counts as
 /// input there is unmeasured, so that is left to `input::idle_keepalive`.
-pub fn poll() {
+pub fn poll(focused: bool) {
     if !enabled() {
         if WITHDRAW.swap(false, Ordering::Relaxed) {
             let mut pads = PADS.lock().unwrap_or_else(|e| e.into_inner());
-            let n = withdraw(&mut pads, input::deliver_gamepad_button, input::deliver_gamepad_disconnect);
+            let n = withdraw(&mut pads, input::deliver_gamepad_button, send_call, input::deliver_gamepad_disconnect);
             PAD_COUNT.store(pads.len(), std::sync::atomic::Ordering::Release);
             if n > 0 {
                 tracing::info!(
@@ -744,14 +862,18 @@ pub fn poll() {
                     layout: read_layout(node),
                     sticks: AxisState::default(),
                     held: 0,
+                    muted: false,
                 });
             }
+        }
+        if pads.is_empty() {
+            missing::explain();
         }
     }
 
     let mut gone: Vec<i32> = Vec::new();
     for pad in pads.iter_mut() {
-        if !drain(pad) {
+        if !tick(pad, focused, &mut input::deliver_gamepad_button, &mut send_call) {
             gone.push(pad.id);
         }
     }
@@ -760,9 +882,9 @@ pub fn poll() {
         // As in `withdraw`: no disconnect for a pad the engine never heard of.
         let announced = pads.iter().any(|p| p.id == id && p.announced);
         // Whatever releases the kernel queued on the unplug and `drain` did not
-        // get to read are lost with the device. See `release_held`.
+        // get to read are lost with the device. See `let_go`.
         if let Some(pad) = pads.iter_mut().find(|p| p.id == id) {
-            release_held(pad, &mut input::deliver_gamepad_button);
+            let_go(pad, &mut input::deliver_gamepad_button, &mut send_call);
         }
         pads.retain(|p| p.id != id);
         if announced {
@@ -811,9 +933,11 @@ pub fn synthetic_connect(id: i32, requested_type: Option<i32>) {
 /// virtual `uinput` pad would be seen by every program on the host.
 pub fn synthetic_axis(id: i32, index: u8, value: i16) {
     static SYNTH: std::sync::Mutex<AxisState> =
-        std::sync::Mutex::new(AxisState { left: (0.0, 0.0), right: (0.0, 0.0), hat: (0.0, 0.0) });
+        std::sync::Mutex::new(AxisState { left: (0.0, 0.0), right: (0.0, 0.0), hat: (0.0, 0.0), triggers: (0.0, 0.0) });
     let mut state = SYNTH.lock().unwrap_or_else(|e| e.into_inner());
-    send_axis(id, index, value, &Layout::standard(), &mut state);
+    if let Some(call) = axis_call(&Layout::standard(), &mut state, index, value) {
+        send_call(id, call);
+    }
 }
 
 #[cfg(test)]

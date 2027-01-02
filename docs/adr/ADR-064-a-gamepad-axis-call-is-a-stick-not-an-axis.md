@@ -46,8 +46,8 @@ The right stick and trigger events were sent through the same fold and appear in
 Each joydev axis event is folded into the pad's remembered state and goes out as the engine's call:
 
 - Left stick, one call under `AXIS_X`: `(x, -y, 0)`. The engine's y is positive up; Linux and Android are positive down.
-- Right stick, one call under `AXIS_Z`: `(x, -y, 0)`. INFERRED to follow the left.
-- Triggers: `(0, 0, t)` with `t` in `0.0..=1.0`, rescaled from joydev's `-1.0` rest. INFERRED: the range is Android's, and z is where the engine's own Vector3 has room.
+- Right stick, one call under `AXIS_Z`: `(x, -y, 0)`, as the left.
+- Triggers: `(0, 0, t)` with `t` in `0.0..=1.0`, rescaled from joydev's `-1.0` rest. The right trigger answers to z; INFERRED: the left does too, and the range, which is Android's.
 - Hat: `AXIS_HAT_X` as `(hx, hy, hx)`, `AXIS_HAT_Y` as `(hx, hy, -hy)`.
 - `AXIS_RX` and `AXIS_RY` make no call, because the engine drops them.
 
@@ -71,7 +71,7 @@ Added 2026-12-20, from #276.
 
 **`gamepadType` 1 is PlayStation.** Reported by the user in #162 with a DualShock 4 over Bluetooth: Cordial's default of 0 drew Xbox glyphs and 1 drew PlayStation ones. One pad, one person, not repeated here.
 
-**The other values are the Android app's** (#770), read from the APK's bytecode: 3 for a pad whose name contains XBOX, 2 for DUALSENSE or PS5, 1 for DUALSHOCK, PS4 or PLAYSTATION, 0 otherwise. Linux names differ (`X-Box`, and a Bluetooth Sony pad is only "Wireless Controller"), so Cordial applies the numbers to the family it already recognises and tells the DualSense by product id `054c:0ce6` or `054c:0df2`. **INFERRED:** that 2 and 3 draw the right glyphs; neither has been seen on a pad.
+**The other values are the Android app's** (#770), read from the APK's bytecode: 3 for a pad whose name contains XBOX, 2 for DUALSENSE or PS5, 1 for DUALSHOCK, PS4 or PLAYSTATION, 0 otherwise. Linux names differ (`X-Box`, and a Bluetooth Sony pad is only "Wireless Controller"), so Cordial applies the numbers to the family it already recognises and tells the DualSense by product id `054c:0ce6` or `054c:0df2`. Both draw the right glyphs (see "Measured in a game").
 
 **The vendor id is asked before the name.** That pad's name over Bluetooth is only "Wireless Controller", which matches nothing.
 
@@ -79,9 +79,33 @@ Added 2026-12-20, from #276.
 
 An unlisted pad keeps the letter order, which is Android's fallback too.
 
+## A pad is read from a device, so focus is Cordial's to check
+
+Added 2027-01-02, from #853.
+
+The keyboard and mouse come from the compositor, which sends them only to the focused window. joydev sends to everyone who has the node open, so until now a pad also played the game from behind another window. Now the pad is still read, so its queue does not overflow, and the engine is told nothing:
+
+- **Focus lost:** held buttons get a release, and every stick, hat and trigger that is not at rest gets a zero. The same calls go out before a disconnect, which until now released only the buttons.
+- **Focus back:** sticks, hat and triggers are sent where they are. A button still held is not, because it may have been pressed for the other window, and its release is not sent either.
+- **Unknown focus** (X11, and so gamescope and PartyDeck) counts as focused.
+
+Measured on the signed-out landing page, Roblox 2.751.0.1608 under a headless Weston, with a pipe in place of `js0` and the sysfs files of a Switch Pro Controller: with a second window in front, a held ZR and right stick were let go, and A and the D-pad moved nothing. With `CORDIAL_REPORT_FOCUS=0`, the same A press behind the other window left the landing page. The same held in a game, where the character stopped. Not tried with a real pad.
+
+This replaces an earlier comment in the pump that backgrounding should not drop a button press. `CORDIAL_REPORT_FOCUS=0` makes focus unknown on Wayland too.
+
+**A stick within 8% of its centre is at the centre**, and a call that repeats the last one is not made. joydev applies only the flat range the driver declares, which is small or zero, and a pad resting off centre would otherwise keep telling the engine it is in use. Past the edge the position goes through unscaled.
+
+## Measured in a game
+
+Added 2027-01-02. Roblox 2.751.0.1608, signed in, in Classic Baseplate under a hidden KWin, with a pipe as `js0` and the sysfs files of each pad. One run per pad, two of the longer Xbox one.
+
+- As an Xbox 360 pad: the right stick turned the camera both ways and tilted it, the left stick walked, A jumped and Start opened the menu.
+- As an Xbox 360 pad, a DualSense and a Switch Pro Controller: Start opened the menu, the right trigger opened its Menu page and B closed it. The Xbox trigger is an axis only, the Switch one a button only, and the DualSense sends both.
+- The prompts were Xbox's for `gamepadType` 3, PlayStation's for 2, and Xbox letters with L2 and R2 for the Switch pad's 0.
+
 ## Consequences
 
-- A pad's sticks work in the shape the menu measured. Whether a right-stick camera turns and a trigger accelerates is unmeasured and needs a game with a pad attached.
+- A pad's sticks work in the shape the menu measured. The camera and the right trigger are measured below; a game that reads how far a trigger is pulled is not.
 - `padjs` joins `padconnect`, `padaxis` and `padbutton` on the control surface so the next shape question can be asked of a running client without a pad, and without a virtual `uinput` device that every other program on the host would see.
 - Android's real Java is unreadable here, so what it sends is not known. This is what the engine accepted, not a transcription of what Android does.
 

@@ -412,9 +412,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             }
             super::wayland::hold_screen(cordial_native::game_activity::in_experience(), observed, visible);
             // Gamepads, from the host's joydev nodes, on unless
-            // `CORDIAL_GAMEPAD=0`. Outside the keepalive gate: backgrounding
-            // should not drop a button press.
-            super::gamepad::poll();
+            // `CORDIAL_GAMEPAD=0`. Unknown focus counts as focused, or X11 would
+            // have no controllers.
+            super::gamepad::poll(observed != Some(false));
         } else {
             super::pump_window_only();
             // The control socket and the VR keyboard under `--app-bridge`, with

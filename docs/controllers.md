@@ -10,6 +10,24 @@ Controller support is on by default. Cordial reads your pad from `/dev/input/js*
 
 Up to 0.36.1, PlayStation pads got Xbox prompts too, and Square and Triangle were swapped, as were X and Y on a Switch pad ([#276](https://github.com/luohoa97/cordial/issues/276)). The fix follows the Linux drivers and Android's key layouts; it has not been tried on a pad since.
 
+Plug the pad in or connect it over Bluetooth at any time, up to four at once. On Wayland it plays the game only while Roblox is the focused window: switch to another window and everything you were holding is let go. On X11, and so inside gamescope, Cordial cannot tell, and the pad always plays the game. To have that on Wayland too, start with `CORDIAL_REPORT_FOCUS=0`, which also stops Roblox from slowing down in the background.
+
+## If nothing happens at all
+
+First check that the game itself supports a controller, by trying the pad in Roblox's own menu. Then look in Cordial's log, or start it from a terminal. A pad that Cordial reads is named there when it connects:
+
+```
+gamepad 0: Nintendo Switch Pro Controller -> Nintendo, announcing gamepadType=0
+```
+
+If Linux has the pad and Cordial cannot read it, the log says why:
+
+- **`/dev/input/js0` is hidden from Cordial.** The Flatpak lacks the permission; see the next section.
+- **It has no `/dev/input/js` device.** The `joydev` kernel module is not loaded. `sudo modprobe joydev` loads it until you restart.
+- **`/dev/input/js0` cannot be opened**, with the system's reason.
+
+If it says none of these, Linux itself shows no controller. A pad with several modes (Switch, Xbox, DualSense) is a different controller to Linux in each one, so try another mode.
+
 ## In the Flatpak
 
 The Flatpak could not see controllers at all before the release after 0.27.0: its sandbox had no `/dev/input`. The manifest now grants `--device=input`, which exposes that directory and nothing else in `/dev`. It also exposes the event nodes of keyboards and mice, as far as your own file permissions allow, because Flatpak has no grant for the pad alone.
@@ -26,7 +44,7 @@ Checked: `flatpak run --device=input` makes `/dev/input` appear in the sandbox. 
 
 ## If the glyphs look wrong
 
-Set the value yourself, then press a button on the pad. Cordial sends what Roblox's Android app sends: `3` for Xbox, `2` for DualSense, `1` for DualShock 4 and other PlayStation pads, `0` for anything else. **INFERRED:** what `2` and `3` draw; only `0` (Xbox prompts) and `1` (PlayStation) have been seen on a pad, both from a user report. Roblox is also reported to change its glyph set when an input is used, not when the pad connects.
+Set the value yourself, then press a button on the pad. Cordial sends what Roblox's Android app sends: `3` for Xbox, `2` for DualSense, `1` for DualShock 4 and other PlayStation pads, `0` for anything else. Each was seen in a game to draw its own brand's prompts, `1` on a real pad and `2` and `3` on a simulated one. Roblox is also reported to change its glyph set when an input is used, not when the pad connects.
 
 ```bash
 CORDIAL_GAMEPAD_TYPE=1 cordial      # PlayStation; try 4, 5, ... for others
@@ -50,6 +68,8 @@ CORDIAL_GAMEPAD_AXES=rx=ltrigger,ry=rtrigger,z=z,rz=rz cordial
 
 The left side is the axis the pad declares (`x y z rx ry rz hat0x hat0y`), the right is what Roblox is told (`x y z rx ry rz hat_x hat_y ltrigger rtrigger`, or `none` to drop it). It applies to every pad, and a pair Cordial cannot read is named in the log and ignored. If something works, open an issue with the pad's name and the line, and it becomes an entry in Cordial's own table.
 
+If a stick drifts, or Roblox keeps switching to controller prompts on its own, the pad does not rest at its centre. Cordial ignores the first 8% of a stick's travel; `CORDIAL_GAMEPAD_DEADZONE=0.15` makes that 15%, and `0` switches it off.
+
 If none of that helps, open an issue with these lines from a terminal (use `js1` and so on for another pad):
 
 ```bash
@@ -61,7 +81,7 @@ cat /sys/class/input/js0/device/id/{vendor,product,version}
 
 Starting Cordial with `CORDIAL_LOG=info,input::gamepad=trace` also prints the Android code each axis and button was given.
 
-Sticks, the D-pad hat and triggers are passed in the shape Roblox's own menu was seen to accept: a stick is one event carrying both its axes, with up as positive. The left stick and the hat were checked by moving the menu selection; **INFERRED:** the right stick and the triggers, which no screen reachable without a signed-in account reads. Why: [ADR-064](adr/ADR-064-a-gamepad-axis-call-is-a-stick-not-an-axis.md).
+Sticks, the D-pad hat and triggers are passed in the shape Roblox's own menu was seen to accept: a stick is one event carrying both its axes, with up as positive. Both sticks, the D-pad and the right trigger were checked in a game with a simulated pad; **INFERRED:** the left trigger, which is sent the same way. Why: [ADR-064](adr/ADR-064-a-gamepad-axis-call-is-a-stick-not-an-axis.md).
 
 **INFERRED:** the Odin 3 and DualShock 4 mappings come from Android's key layout and SDL's controller database, not from a pad plugged into the machine that wrote this. The table is `QUIRKS` in `crates/cordial-runtime/src/android/gamepad.rs`.
 
