@@ -60,6 +60,8 @@ that crashed or hangs, are under `window`, and `webview`, with hosts and paths, 
 A nearly full disk, and a database of Roblox's that cannot be read, are under `launch`
 without the path that `disk` gives. Why a client was refused its profile, its build or its
 network is under `profile`, as it can name a program or a path, and its cause under `launch`.
+For a refused profile, `launch` also says which kind of program holds it and whether a
+handed-over lock was rejected, in fixed words.
 `assets`, `jni`, `integrity` and `media` name files, plugins, codecs and Roblox's own
 classes, and stay out: their failures are said under `launch`, `linker` and `graphics`.
 A sign-in that could not be saved, or a saved file that could not be read, is said under

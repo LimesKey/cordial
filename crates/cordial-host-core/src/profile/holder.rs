@@ -29,6 +29,22 @@ pub struct Holder {
     pub prefix: Option<String>,
 }
 
+/// Which kind of program holds a profile, in fixed words for log reports, which
+/// get no name or pid (ADR-101).
+pub fn holder_kind(holder: Option<&Holder>) -> &'static str {
+    let Some(holder) = holder.filter(|h| !h.command.is_empty()) else { return "a program that was not identified" };
+    // Every word, as the AppImage can start its programs through a loader.
+    let window =
+        holder.command.split_whitespace().any(|w| matches!(w.rsplit('/').next(), Some("cordial" | "cordial-shell")));
+    if holder.is_cordial() {
+        "a Cordial client"
+    } else if window {
+        "the Cordial window"
+    } else {
+        "another program"
+    }
+}
+
 impl Holder {
     /// The program's file name, for a log line. Not the whole command line,
     /// which can carry a join link.
@@ -290,6 +306,20 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(age >= Duration::from_secs(1) && age < Duration::from_secs(20), "{age:?}");
+    }
+
+    #[test]
+    fn the_kind_is_fixed_words() {
+        let kind = |command: &str| {
+            let holder = Holder { pid: 1, command: command.into(), running_for: None, prefix: Some(String::new()) };
+            holder_kind(Some(&holder))
+        };
+        assert_eq!(kind("/usr/bin/cordial-run --profile sam"), "a Cordial client");
+        assert_eq!(kind("/tmp/x/ld-linux.so.2 /tmp/x/usr/bin/cordial"), "the Cordial window");
+        assert_eq!(kind("/usr/bin/cordial-shell --play"), "the Cordial window");
+        assert_eq!(kind("sleep 30"), "another program");
+        assert_eq!(kind(""), "a program that was not identified");
+        assert_eq!(holder_kind(None), "a program that was not identified");
     }
 
     #[test]
