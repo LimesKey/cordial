@@ -185,7 +185,7 @@ pub fn start_after_exit(appimage: &Path) -> bool {
     }
     command.args(["--", "/bin/sh", "-c", WHEN_GONE, "sh", &std::process::id().to_string()]).arg(appimage);
     // The bundled libraries are not the host's systemd's.
-    command.env_remove("LD_LIBRARY_PATH");
+    command.env_remove("LD_LIBRARY_PATH").env_remove("GDK_PIXBUF_MODULE_FILE");
     match command.status() {
         Ok(status) if status.success() => true,
         other => {

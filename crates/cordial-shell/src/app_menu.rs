@@ -77,6 +77,7 @@ impl Menu {
             .args(["default", &format!("{ID}.desktop")])
             .args(crate::deep_link::SCHEMES.map(|scheme| format!("x-scheme-handler/{scheme}")))
             .env_remove("LD_LIBRARY_PATH")
+            .env_remove("GDK_PIXBUF_MODULE_FILE")
             .status();
         match status {
             Ok(status) if status.success() => Ok(()),

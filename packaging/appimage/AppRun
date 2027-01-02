@@ -95,7 +95,7 @@ fi
 # Debian host's own modules (dconf) loading.
 export GIO_EXTRA_MODULES="${APPDIR}/usr/lib/gio/modules${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
 
-# SVG pictures, by the loader build-appimage.sh bundles.
+# SVG and other pictures, by the loaders build-appimage.sh bundles.
 export GDK_PIXBUF_MODULE_FILE="${APPDIR}/usr/lib/gdk-pixbuf-loaders.cache"
 # A link opens through this where the desktop has no OpenURI portal.
 export GIO_LAUNCH_DESKTOP="${APPDIR}/usr/libexec/gio-launch-desktop"

@@ -8,9 +8,15 @@ fn a_restart_keeps_what_the_user_set_and_drops_what_apprun_did() {
     for name in ["WAYLAND_DISPLAY", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "CORDIAL_LOG", "APPIMAGE_EXTRACT_AND_RUN"] {
         assert!(carried(name), "{name}");
     }
-    for name in
-        ["LD_LIBRARY_PATH", "APPDIR", "APPIMAGE", "XDG_DATA_DIRS", "CORDIAL_APPIMAGE_WRAPPED", "CORDIAL_NO_WEB_HELPERS"]
-    {
+    for name in [
+        "LD_LIBRARY_PATH",
+        "GDK_PIXBUF_MODULE_FILE",
+        "APPDIR",
+        "APPIMAGE",
+        "XDG_DATA_DIRS",
+        "CORDIAL_APPIMAGE_WRAPPED",
+        "CORDIAL_NO_WEB_HELPERS",
+    ] {
         assert!(!carried(name), "{name}");
     }
 }
