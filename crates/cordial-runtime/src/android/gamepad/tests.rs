@@ -615,8 +615,7 @@ fn a_stick_is_one_call_carrying_both_axes_with_y_up_positive() {
 }
 
 /// The right stick is one call too, under `AXIS_Z`, because the engine's
-/// table sends both `AXIS_Z` and `AXIS_RZ` to the same input. INFERRED for
-/// the engine's side: nothing on the screen the landing page shows reads it.
+/// table sends both `AXIS_Z` and `AXIS_RZ` to the same input.
 #[test]
 fn the_right_stick_is_one_call_under_axis_z() {
     use super::{axis_call, AxisCall, AxisState};
@@ -631,7 +630,7 @@ fn the_right_stick_is_one_call_under_axis_z() {
 }
 
 /// A released trigger is joydev's minimum and Android's 0.0, and the travel
-/// is read from z. INFERRED for the engine's side, as above.
+/// is read from z (ADR-064).
 #[test]
 fn a_trigger_is_zero_to_one_in_z() {
     use super::{axis_call, AxisState};

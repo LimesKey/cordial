@@ -44,7 +44,7 @@ Checked: `flatpak run --device=input` makes `/dev/input` appear in the sandbox. 
 
 ## If the glyphs look wrong
 
-Set the value yourself, then press a button on the pad. Cordial sends what Roblox's Android app sends: `3` for Xbox, `2` for DualSense, `1` for DualShock 4 and other PlayStation pads, `0` for anything else. **INFERRED:** what `2` and `3` draw; only `0` (Xbox prompts) and `1` (PlayStation) have been seen on a pad, both from a user report. Roblox is also reported to change its glyph set when an input is used, not when the pad connects.
+Set the value yourself, then press a button on the pad. Cordial sends what Roblox's Android app sends: `3` for Xbox, `2` for DualSense, `1` for DualShock 4 and other PlayStation pads, `0` for anything else. Each was seen in a game to draw its own brand's prompts, `1` on a real pad and `2` and `3` on a simulated one. Roblox is also reported to change its glyph set when an input is used, not when the pad connects.
 
 ```bash
 CORDIAL_GAMEPAD_TYPE=1 cordial      # PlayStation; try 4, 5, ... for others
@@ -81,7 +81,7 @@ cat /sys/class/input/js0/device/id/{vendor,product,version}
 
 Starting Cordial with `CORDIAL_LOG=info,input::gamepad=trace` also prints the Android code each axis and button was given.
 
-Sticks, the D-pad hat and triggers are passed in the shape Roblox's own menu was seen to accept: a stick is one event carrying both its axes, with up as positive. The left stick and the hat were checked by moving the menu selection; **INFERRED:** the right stick and the triggers, which no screen reachable without a signed-in account reads. Why: [ADR-064](adr/ADR-064-a-gamepad-axis-call-is-a-stick-not-an-axis.md).
+Sticks, the D-pad hat and triggers are passed in the shape Roblox's own menu was seen to accept: a stick is one event carrying both its axes, with up as positive. Both sticks, the D-pad and the right trigger were checked in a game with a simulated pad; **INFERRED:** the left trigger, which is sent the same way. Why: [ADR-064](adr/ADR-064-a-gamepad-axis-call-is-a-stick-not-an-axis.md).
 
 **INFERRED:** the Odin 3 and DualShock 4 mappings come from Android's key layout and SDL's controller database, not from a pad plugged into the machine that wrote this. The table is `QUIRKS` in `crates/cordial-runtime/src/android/gamepad.rs`.
 

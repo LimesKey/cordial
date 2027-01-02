@@ -403,8 +403,8 @@ impl AxisState {
     /// The conventions are the engine's (ADR-064). A stick's y is positive up, so
     /// Android's is negated. A hat is read from z (positive is right or up), and
     /// up also needs x or y non-zero beside it, which carrying the hat's own x and
-    /// y provides; why is not understood. INFERRED: the right stick follows the
-    /// left, and a trigger is read from z as `0.0..=1.0`, rescaled from joydev's
+    /// y provides; why is not understood. The right stick follows the left.
+    /// A trigger is read from z; INFERRED: as `0.0..=1.0`, rescaled from joydev's
     /// `-1.0` rest.
     fn call_for(&self, axis: i32) -> Option<AxisCall> {
         let stick = |axis, position| {
