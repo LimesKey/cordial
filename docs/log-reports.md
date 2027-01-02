@@ -30,6 +30,8 @@ reply to a report.
   alone, at most once a day
 - If Cordial's own window took more than 20 seconds to open, what it was doing, and whether
   variables such as `GDK_BACKEND` have one of the usual values
+- If Roblox was told to stop from outside, the process numbers of what told it and of that one's
+  parent, and whether it was Roblox's own parent, its own child or another process. No names
 - Cordial's and Roblox's versions, and how Cordial was installed
 - How many crash reports the session's log holds
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
