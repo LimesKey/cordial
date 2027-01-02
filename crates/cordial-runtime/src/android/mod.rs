@@ -26,6 +26,7 @@ pub(crate) mod hitch;
 pub mod image_reader;
 pub mod input;
 pub mod looper;
+mod overlays;
 pub mod surface_params;
 pub mod system;
 pub mod text_geometry;

@@ -532,6 +532,15 @@ fn only_the_user_can_read_the_copy() {
 }
 
 #[test]
+fn a_games_closing_line_is_not_left_out_for_room() {
+    let line = |text: String, part| (format!("12:00:00 {text}"), part);
+    let mut lines: Vec<(String, Part)> = (0..200).map(|i| line(format!("line {i}"), Part::Other)).collect();
+    lines.insert(100, line("game over".into(), Part::GameOver));
+    let order = drop_order(&lines);
+    assert_eq!(order.last(), Some(&100));
+}
+
+#[test]
 fn a_failed_update_alone_is_a_report_of_its_own_kind() {
     for said in [
         " WARN launch: the AppImage was not updated (disk full)",

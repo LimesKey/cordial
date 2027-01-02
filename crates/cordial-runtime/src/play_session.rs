@@ -20,6 +20,33 @@ struct Session {
     address: String,
     /// Up to when the time played has been saved.
     counted: Instant,
+    began: Instant,
+    memory: Memory,
+}
+
+/// Resident memory over a game, in MiB.
+struct Memory {
+    start: u64,
+    peak: u64,
+    sampled: Instant,
+}
+
+impl Memory {
+    const EVERY: Duration = Duration::from_secs(5);
+
+    fn now() -> Memory {
+        let start = crate::android::looper::rss_mib().unwrap_or(0);
+        Memory { start, peak: start, sampled: Instant::now() }
+    }
+}
+
+/// The one line on how a game went, which log reports never leave out for room
+/// (ADR-101). It names neither the game nor the server.
+fn game_over(seconds: u64, fps: Option<(u32, u32)>, hitches: &str, memory: &Memory, end: u64) -> String {
+    let fps = fps.map_or_else(|| "fps=unknown".to_owned(), |(fps, low)| format!("fps={fps} low1={low}"));
+    let Memory { start, peak, .. } = *memory;
+    let peak = peak.max(end);
+    format!("game over: {seconds}s, {fps}, {hitches}, mem rss start={start}MiB peak={peak}MiB end={end}MiB")
 }
 
 /// Writes to the history on a thread of its own, since the pump must not wait
@@ -72,6 +99,12 @@ impl Now {
     }
 
     fn end_session(&mut self) {
+        if let Some(session) = &self.session {
+            let end = crate::android::looper::rss_mib().unwrap_or(0);
+            let (fps, hitches) = (frame_pacing::session_fps(), frame_pacing::session_hitches());
+            let seconds = session.began.elapsed().as_secs();
+            tracing::info!(target: "health", "{}", game_over(seconds, fps, &hitches, &session.memory, end));
+        }
         self.save();
         self.session = None;
     }
@@ -86,7 +119,8 @@ pub fn joined(universe: u64, place: u64) {
     now.end_session();
     now.writer.get_or_insert_with(|| Writer::new(crate::profile::active()));
     let game = Played { universe, place, ..Default::default() };
-    now.session = Some(Session { game, address: String::new(), counted: Instant::now() });
+    let (counted, began, memory) = (Instant::now(), Instant::now(), Memory::now());
+    now.session = Some(Session { game, address: String::new(), counted, began, memory });
     frame_pacing::count_session();
 }
 
@@ -121,6 +155,12 @@ pub fn server(address: &str) {
 /// Save what is due.
 pub fn tick() {
     let mut now = now();
+    if let Some(memory) = now.session.as_mut().map(|session| &mut session.memory)
+        && memory.sampled.elapsed() >= Memory::EVERY
+    {
+        memory.peak = memory.peak.max(crate::android::looper::rss_mib().unwrap_or(0));
+        memory.sampled = Instant::now();
+    }
     if now.session.as_ref().is_some_and(|session| session.counted.elapsed() >= EVERY) {
         now.save();
     }
@@ -146,6 +186,17 @@ pub fn finish() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_on_a_game_has_its_peak_at_least_as_high_as_its_end() {
+        let memory = Memory { start: 900, peak: 1200, sampled: Instant::now() };
+        assert_eq!(
+            game_over(754, Some((59, 41)), "hitches over50ms=2 over100ms=1 worst=147.0ms", &memory, 1300),
+            "game over: 754s, fps=59 low1=41, hitches over50ms=2 over100ms=1 worst=147.0ms, \
+             mem rss start=900MiB peak=1300MiB end=1300MiB"
+        );
+        assert!(game_over(3, None, "", &memory, 100).contains("3s, fps=unknown, "));
+    }
 
     #[test]
     fn saves_are_written_in_order_and_all_of_them_before_the_end() {

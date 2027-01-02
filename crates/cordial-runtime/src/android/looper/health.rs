@@ -71,8 +71,10 @@ pub(super) fn health_line(
     memory: Option<&str>,
 ) -> String {
     format!(
-        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}{}{}",
+        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {} total{}{}{}{}{}",
         drawn as f64 / secs,
+        // Log reports remove every number of six digits or more (ADR-101).
+        if total < 100_000 { total.to_string() } else { format!("{}k", total / 1000) },
         if drawn == 0 { " -- nothing was drawn" } else { "" },
         pacing.map(|p| format!("; {p}")).unwrap_or_default(),
         // Ahead of the hitches, whose causes can make the line long enough to be cut.
@@ -87,9 +89,14 @@ pub(super) fn health_line(
 /// of these is the only hint a log can carry.
 pub(super) fn memory_summary() -> Option<String> {
     let mib = |path: &str, key| proc_mib(&std::fs::read_to_string(path).ok()?, key);
-    let rss = mib("/proc/self/status", "VmRSS:")?;
+    let rss = rss_mib()?;
     let avail = mib("/proc/meminfo", "MemAvailable:")?;
     Some(format!("mem rss={rss}MiB avail={avail}MiB"))
+}
+
+/// This process's resident memory.
+pub(super) fn rss_mib() -> Option<u64> {
+    proc_mib(&std::fs::read_to_string("/proc/self/status").ok()?, "VmRSS:")
 }
 
 /// One `Key:  123 kB` field, the shape `/proc/self/status` and `/proc/meminfo`

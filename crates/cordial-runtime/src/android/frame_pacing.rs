@@ -95,12 +95,14 @@ impl Hitches {
         true
     }
 
-    fn take(&self) -> String {
+    /// `by` is what the worst one was mostly ([`super::hitch::take_worst`]).
+    fn take(&self, by: Option<String>) -> String {
         format!(
-            "hitches over50ms={} over100ms={} worst={:.1}ms idle_gaps={}",
+            "hitches over50ms={} over100ms={} worst={:.1}ms{} idle_gaps={}",
             self.over_50ms.swap(0, Ordering::Relaxed),
             self.over_100ms.swap(0, Ordering::Relaxed),
             self.worst_us.swap(0, Ordering::Relaxed) as f64 / 1000.0,
+            by.map(|by| format!(" {by}")).unwrap_or_default(),
             self.idle_gaps.swap(0, Ordering::Relaxed),
         )
     }
@@ -111,7 +113,7 @@ impl Hitches {
 /// first interval.
 pub fn take_hitches() -> Option<String> {
     (HEAD.load(Ordering::Relaxed) > 0).then(|| {
-        let (hitches, causes) = (HITCHES.take(), super::hitch::take_causes());
+        let (hitches, causes) = (HITCHES.take(super::hitch::take_worst()), super::hitch::take_causes());
         if causes.is_empty() {
             hitches
         } else {
@@ -140,6 +142,10 @@ struct Session {
     /// How many frames took this many tenths of a millisecond. The last one also
     /// has every slower frame.
     frames: [AtomicU32; 2500],
+    /// Hitches over 50 ms and over 100 ms, and the longest.
+    over_50ms: AtomicU32,
+    over_100ms: AtomicU32,
+    worst_us: AtomicU32,
 }
 
 impl Session {
@@ -148,6 +154,9 @@ impl Session {
             from_ns: AtomicU64::new(u64::MAX),
             total_us: AtomicU64::new(0),
             frames: [const { AtomicU32::new(0) }; 2500],
+            over_50ms: AtomicU32::new(0),
+            over_100ms: AtomicU32::new(0),
+            worst_us: AtomicU32::new(0),
         }
     }
 
@@ -155,6 +164,7 @@ impl Session {
         self.from_ns.store(u64::MAX, Ordering::Relaxed);
         self.total_us.store(0, Ordering::Relaxed);
         self.frames.iter().for_each(|n| n.store(0, Ordering::Relaxed));
+        [&self.over_50ms, &self.over_100ms, &self.worst_us].iter().for_each(|n| n.store(0, Ordering::Relaxed));
         self.from_ns.store(from_ns, Ordering::Relaxed);
     }
 
@@ -165,6 +175,25 @@ impl Session {
         }
         self.total_us.fetch_add(u64::from(us), Ordering::Relaxed);
         self.frames[(us as usize / 100).min(self.frames.len() - 1)].fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// A frame [`Hitches::note`] counted.
+    fn hitch(&self, now_ns: u64, us: u32) {
+        if now_ns < self.from_ns.load(Ordering::Relaxed) {
+            return;
+        }
+        self.over_50ms.fetch_add(1, Ordering::Relaxed);
+        self.over_100ms.fetch_add(u32::from(us >= 100_000), Ordering::Relaxed);
+        self.worst_us.fetch_max(us, Ordering::Relaxed);
+    }
+
+    fn hitches(&self) -> String {
+        format!(
+            "hitches over50ms={} over100ms={} worst={:.1}ms",
+            self.over_50ms.load(Ordering::Relaxed),
+            self.over_100ms.load(Ordering::Relaxed),
+            f64::from(self.worst_us.load(Ordering::Relaxed)) / 1000.0,
+        )
     }
 
     fn fps(&self) -> Option<(u32, u32)> {
@@ -195,6 +224,11 @@ pub fn session_fps() -> Option<(u32, u32)> {
     SESSION.fps()
 }
 
+/// The hitches of the game being played, from the same frames as [`session_fps`].
+pub fn session_hitches() -> String {
+    SESSION.hitches()
+}
+
 pub(super) fn now_ns() -> u64 {
     static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let base = BASE.get_or_init(std::time::Instant::now);
@@ -216,6 +250,9 @@ pub fn record_present() {
     let now = now_ns();
     let last = LAST_NS.swap(now, Ordering::Relaxed);
     let frame = super::hitch::end_frame(now, last);
+    if last == 0 {
+        super::overlays::report();
+    }
     if last == 0 || now <= last {
         return;
     }
@@ -232,6 +269,7 @@ pub fn record_present() {
     super::hitch::report_long(us, frame);
     if HITCHES.note(us, active) {
         super::hitch::report(now, last, us, frame);
+        SESSION.hitch(now, us);
     }
     SESSION.note(now, us, active);
 }
@@ -296,6 +334,13 @@ mod tests {
         assert_eq!(s.fps(), Some((97, 25)));
         s.restart(100);
         assert_eq!(s.fps(), None);
+        // Hitches count from the same moment, and start again with it.
+        s.hitch(99, 500_000);
+        s.hitch(100, 60_000);
+        s.hitch(100, 147_000);
+        assert_eq!(s.hitches(), "hitches over50ms=2 over100ms=1 worst=147.0ms");
+        s.restart(100);
+        assert_eq!(s.hitches(), "hitches over50ms=0 over100ms=0 worst=0.0ms");
     }
 
     #[test]
@@ -322,7 +367,7 @@ mod tests {
             h.note(16_667, || true);
             assert!(h.note(us, || true), "{us}");
         }
-        assert_eq!(h.take(), "hitches over50ms=3 over100ms=3 worst=5000.0ms idle_gaps=3");
+        assert_eq!(h.take(None), "hitches over50ms=3 over100ms=3 worst=5000.0ms idle_gaps=3");
     }
 
     #[test]
@@ -335,14 +380,14 @@ mod tests {
         // The same long gap, once while playing and once while idle.
         h.note(900_000, || true);
         h.note(900_000, || false);
-        assert_eq!(h.take(), "hitches over50ms=3 over100ms=2 worst=900.0ms idle_gaps=1");
+        assert_eq!(h.take(None), "hitches over50ms=3 over100ms=2 worst=900.0ms idle_gaps=1");
         // A steady ten frames a second is one change of pace, not a hitch each.
         h.note(16_667, || true);
         for _ in 0..100 {
             h.note(100_000, || true);
         }
-        assert_eq!(h.take(), "hitches over50ms=1 over100ms=1 worst=100.0ms idle_gaps=0");
+        assert_eq!(h.take(None), "hitches over50ms=1 over100ms=1 worst=100.0ms idle_gaps=0");
         // The next window starts empty.
-        assert_eq!(h.take(), "hitches over50ms=0 over100ms=0 worst=0.0ms idle_gaps=0");
+        assert_eq!(h.take(None), "hitches over50ms=0 over100ms=0 worst=0.0ms idle_gaps=0");
     }
 }

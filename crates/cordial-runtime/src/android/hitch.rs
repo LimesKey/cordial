@@ -313,7 +313,6 @@ impl Frame {
         let list = |names: &[&str], us: &[u64]| {
             std::iter::zip(names, us).map(|(name, &us)| format!("{name}={:.1}", ms(us))).collect::<Vec<_>>().join(" ")
         };
-        let name = std::fs::read_to_string(format!("/proc/self/task/{}/comm", self.used.other_id)).ok();
         format!(
             "cpu={:.1} no_free_core={:.1} {}; other threads {}; busiest ({}) cpu={:.1} no_free_core={:.1}; \
              faults={} disk_faults={}",
@@ -321,7 +320,7 @@ impl Frame {
             ms(self.used.no_core),
             list(&NAMES[..CALLS], &self.used.calls),
             list(&NAMES[WORK..CALLS], &self.elsewhere),
-            name.as_deref().map_or("not known yet", str::trim),
+            thread_name(self.used.other_id),
             ms(self.used.other[0]),
             ms(self.used.other[1]),
             self.used.faults,
@@ -377,6 +376,11 @@ pub fn report(now: u64, last: u64, us: u32, frame: Option<Frame>) {
     let since = now.saturating_sub(LOADING_FROM_NS.load(Ordering::Relaxed));
     let loading = since < LOADING_NS;
     TOTALS[if loading { Cause::Loading } else { cause }.index()].fetch_add(1, Ordering::Relaxed);
+    let mut worst = WORST.lock().unwrap_or_else(|e| e.into_inner());
+    if worst.as_ref().is_none_or(|(longest, _)| us > *longest) {
+        *worst = Some((us, blame(cause, frame.as_ref())));
+    }
+    drop(worst);
     let minute = now / 60_000_000_000;
     let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
     let Some(line) = next_line(&mut written[allowance(us, cause, loading)], minute) else {
@@ -394,6 +398,27 @@ pub fn report(now: u64, last: u64, us: u32, frame: Option<Frame>) {
     if let Some(threads) = super::freeze_watch::take_sample(last, cause == Cause::Waiting) {
         tracing::info!(target: "hitch", "{threads}");
     }
+}
+
+/// The longest hitch since the last health line: its length and what it says of it.
+static WORST: Mutex<Option<(u32, String)>> = Mutex::new(None);
+
+/// What the longest hitch was mostly, with the thread's name if it was another's.
+fn blame(cause: Cause, frame: Option<&Frame>) -> String {
+    match frame.filter(|_| cause == Cause::OtherThread) {
+        Some(frame) => format!("{} \"{}\"", NAMES[cause.index()], thread_name(frame.used.other_id)),
+        None => NAMES[cause.index()].into(),
+    }
+}
+
+fn thread_name(id: u32) -> String {
+    let name = std::fs::read_to_string(format!("/proc/self/task/{id}/comm")).ok();
+    name.as_deref().map_or("not known", str::trim).into()
+}
+
+/// [`blame`] for the longest hitch since the last call, if there was one.
+pub fn take_worst() -> Option<String> {
+    WORST.lock().unwrap_or_else(|e| e.into_inner()).take().map(|(_, by)| by)
 }
 
 /// How many hitches each cause had since the last call, for the health line. Empty
@@ -435,6 +460,17 @@ mod tests {
         let line = long_line(29_100_000, Some(&frame)).unwrap();
         assert!(line.starts_with("that frame took 29.1 s, mostly waiting: cpu=5.0 no_free_core=0.0 "), "{line}");
         assert_eq!(long_line(LONG_US, None).unwrap(), "that frame took 5.0 s, mostly unknown: ");
+    }
+
+    #[test]
+    fn only_another_threads_hitch_names_a_thread() {
+        // SAFETY: takes nothing and cannot fail.
+        let me = unsafe { libc::gettid() } as u32;
+        let mut frame = frame(5_000, 0, None);
+        frame.used.other_id = me;
+        let named = blame(Cause::OtherThread, Some(&frame));
+        assert!(named.starts_with("other_thread \"") && !named.contains("not known"), "{named}");
+        assert_eq!(blame(Cause::Waiting, Some(&frame)), "waiting");
     }
 
     #[test]
