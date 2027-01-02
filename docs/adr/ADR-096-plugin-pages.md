@@ -44,5 +44,5 @@ Network access, Roblox API calls and writing files have no capability at all, so
 - A page can still only hold what Cordial can build. A new kind of row is a change to `Field` and to the renderer together.
 - A plugin does not hear of a change while it runs; it asks again. ADR-020 accepted the same.
 - An older Cordial refuses a plugin with a `list`, and ignores `slider`, `show-when` and `preview`.
-- The preview needs the system's SVG support (librsvg or glycin). Without it the page says the preview could not be drawn and the rest works. That may be the case in the AppImage, which has not been tried.
+- The preview needs the system's SVG support (librsvg or glycin). Without it the page says the preview could not be drawn and the rest works. The AppImage carries librsvg's loader for it.
 - The rest of ADR-020 still holds: where answers are kept, why that is not `settings.json`, and why a declaration is the only sign that a plugin has a page.

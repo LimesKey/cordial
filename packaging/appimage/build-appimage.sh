@@ -326,6 +326,22 @@ patchelf --set-rpath '$ORIGIN/../..' "$appdir/usr/lib/gio/modules/libgiognutls.s
 install -Dm755 "$(pkg-config --variable=libdir gio-2.0)/glib-2.0/gio-launch-desktop" \
     "$appdir/usr/libexec/gio-launch-desktop"
 
+# librsvg's image loader, which plugin pages draw their SVG preview with (ADR-096). gdk-pixbuf
+# dlopens it, and looks for the list of loaders at a path only the build base has. AppRun points
+# GDK_PIXBUF_MODULE_FILE at this list, which names the loader without a directory, so that it is
+# found through LD_LIBRARY_PATH wherever the image is mounted.
+pixbuf_dir="$(pkg-config --variable=libdir gdk-pixbuf-2.0)/gdk-pixbuf-2.0"
+svg_loader="$pixbuf_dir/2.10.0/loaders/libpixbufloader-svg.so"
+if [ ! -f "$svg_loader" ]; then
+    echo "error: $svg_loader is missing; install librsvg2-common" >&2
+    echo "  the AppImage would draw no SVG preview" >&2
+    exit 1
+fi
+install -Dm755 "$svg_loader" "$appdir/usr/lib/libpixbufloader-svg.so"
+patchelf --set-rpath '$ORIGIN' "$appdir/usr/lib/libpixbufloader-svg.so"
+"$pixbuf_dir/gdk-pixbuf-query-loaders" "$svg_loader" \
+    | sed 's|^"/.*/|"|' > "$appdir/usr/lib/gdk-pixbuf-loaders.cache"
+
 echo "==> completing the dependency closure linuxdeploy's excludelist dropped"
 # linuxdeploy skips libraries on its `excludelist`, assuming every host has them, and a minimal
 # host without one (libharfbuzz) then cannot start the AppImage. So the closure is computed here:
