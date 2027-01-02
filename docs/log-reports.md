@@ -20,7 +20,9 @@ reply to a report.
 ## What is sent
 
 - Whether the game crashed or froze, where in the code and on which thread, and the system's
-  own message about damaged memory or a lost display if there was one
+  own message about damaged memory or a lost display if there was one. For a picture that
+  stood still for 10 seconds, that is where the stuck and the busiest threads were, as file
+  names and offsets
 - If Roblox could not be downloaded, installed or started, at which step and the kind of
   cause, such as a full disk or no connection. Never the error message itself
 - If Cordial's AppImage could not be updated or restarted, or a check for a runtime's update

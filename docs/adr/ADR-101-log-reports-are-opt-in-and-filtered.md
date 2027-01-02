@@ -28,7 +28,8 @@ or of a GDK or GSK warning. So do glibc's fixed messages about damaged memory, m
 and the first line of Cordial's report on a Roblox assertion, an uncaught C++ exception or a
 stubbed symbol, without what Roblox wrote below it. GDK and Xlib exit with status 1 when the
 display fails, and their messages about that go too. Xlib's `X connection to ... broken` does
-not, as it names the display and with it perhaps a computer. Of Roblox for macOS no line goes,
+not, as it names the display and with it perhaps a computer. Where the threads of a frozen game
+were (ADR-078) goes under `looper`, as file names and offsets only. Of Roblox for macOS no line goes,
 so Cordial says how far it got. An address can hold six characters of whatever was in memory.
 
 **The health line says what frame rate was asked for** (`target`, with `display`, `setting` or

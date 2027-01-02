@@ -138,7 +138,7 @@ static CAPTURED: AtomicBool = AtomicBool::new(false);
 /// Runs on the thread being inspected. Writes only into the statics above;
 /// `backtrace` is called once from a normal context before the signal is sent,
 /// so the lazy load of libgcc it does is not done under a handler.
-extern "C" fn on_capture_signal(_: libc::c_int) {
+extern "C" fn on_capture_signal(_: libc::c_int, _: *mut libc::siginfo_t, _: *mut libc::c_void) {
     let mut buf = [std::ptr::null_mut::<libc::c_void>(); MAX_FRAMES];
     // SAFETY: `buf` holds MAX_FRAMES pointers and MAX_FRAMES is passed as its size.
     let n = unsafe { libc::backtrace(buf.as_mut_ptr(), MAX_FRAMES as libc::c_int) }.max(0) as usize;
@@ -146,6 +146,20 @@ extern "C" fn on_capture_signal(_: libc::c_int) {
         slot.store(*frame as usize, Ordering::Relaxed);
     }
     FRAME_COUNT.store(n, Ordering::Relaxed);
+    CAPTURED.store(true, Ordering::Release);
+}
+
+/// Runs on the thread being inspected, which goes on afterwards: it notes where the
+/// thread was, and nothing else.
+extern "C" fn on_place_signal(_: libc::c_int, _: *mut libc::siginfo_t, context: *mut libc::c_void) {
+    // SAFETY: the kernel passes a `ucontext_t`, valid for the length of the handler.
+    let machine = unsafe { &(*context.cast::<libc::ucontext_t>()).uc_mcontext };
+    #[cfg(target_arch = "x86_64")]
+    let (pc, sp) = (machine.gregs[libc::REG_RIP as usize], machine.gregs[libc::REG_RSP as usize]);
+    #[cfg(target_arch = "aarch64")]
+    let (pc, sp) = (machine.pc, machine.sp);
+    FRAMES[0].store(pc as usize, Ordering::Relaxed);
+    FRAMES[1].store(sp as usize, Ordering::Relaxed);
     CAPTURED.store(true, Ordering::Release);
 }
 
@@ -208,16 +222,42 @@ pub fn thread_stack(tid: i64) -> Option<Vec<String>> {
     let mut warm = [std::ptr::null_mut::<libc::c_void>(); 4];
     // SAFETY: four slots, four requested.
     unsafe { libc::backtrace(warm.as_mut_ptr(), 4) };
+    if !interrupt(tid, on_capture_signal, 0) {
+        return None;
+    }
+    let n = FRAME_COUNT.load(Ordering::Relaxed).min(MAX_FRAMES);
+    Some((0..n).map(|i| format!("#{i} {}", describe_frame(FRAMES[i].load(Ordering::Relaxed)))).collect())
+}
+
+/// The program counter and stack pointer of a running thread of this process. For one
+/// that is waiting `/proc` has both, and a signal could end its wait early. `None` if
+/// the program uses `SIGUSR2` itself, or as for [`thread_stack`]. One caller at a time.
+pub fn interrupted_at(tid: i64) -> Option<(usize, usize)> {
+    // SAFETY: a zeroed `sigaction` is a valid out-parameter.
+    let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
+    // SAFETY: a null new action only queries.
+    let rc = unsafe { libc::sigaction(libc::SIGUSR2, std::ptr::null(), &mut current) };
+    let unused = rc == 0 && matches!(current.sa_sigaction, libc::SIG_DFL | libc::SIG_IGN);
+    // On the alternate stack where there is one, as what is left of its own is not known.
+    (unused && interrupt(tid, on_place_signal, libc::SA_ONSTACK))
+        .then(|| (FRAMES[0].load(Ordering::Relaxed), FRAMES[1].load(Ordering::Relaxed)))
+}
+
+type Handler = extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void);
+
+/// Have `tid` run `handler`, which sets [`CAPTURED`], and say whether it did within a
+/// second.
+fn interrupt(tid: i64, handler: Handler, flags: libc::c_int) -> bool {
     CAPTURED.store(false, Ordering::Release);
     // SAFETY: a zeroed `sigaction` with a handler and an empty mask is valid.
     let previous = unsafe {
         let mut act: libc::sigaction = std::mem::zeroed();
-        act.sa_sigaction = on_capture_signal as extern "C" fn(libc::c_int) as usize;
+        act.sa_sigaction = handler as usize;
         libc::sigemptyset(&mut act.sa_mask);
-        act.sa_flags = libc::SA_RESTART;
+        act.sa_flags = libc::SA_RESTART | libc::SA_SIGINFO | flags;
         let mut old: libc::sigaction = std::mem::zeroed();
         if libc::sigaction(libc::SIGUSR2, &act, &mut old) != 0 {
-            return None;
+            return false;
         }
         old
     };
@@ -241,11 +281,7 @@ pub fn thread_stack(tid: i64) -> Option<Vec<String>> {
     }
     // SAFETY: puts back exactly what `sigaction` returned above.
     unsafe { libc::sigaction(libc::SIGUSR2, &previous, std::ptr::null_mut()) };
-    if !got {
-        return None;
-    }
-    let n = FRAME_COUNT.load(Ordering::Relaxed).min(MAX_FRAMES);
-    Some((0..n).map(|i| format!("#{i} {}", describe_frame(FRAMES[i].load(Ordering::Relaxed)))).collect())
+    got
 }
 
 /// Start the watchdog. Call from the main thread, once the window is going to
