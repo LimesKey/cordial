@@ -7,7 +7,7 @@
 use super::logo::{DEPTH, LOGO, TILT, UNIT};
 use super::math::{self, Mat, Vec3};
 use super::model::Corner;
-use super::rig::{CAPSULES, CHEST_SLOT};
+use super::rig::{CAPSULES, CHEST_SLOT, ROLES};
 
 /// Page pixels to a stud.
 pub const STUD: f64 = 46.0;
@@ -93,7 +93,7 @@ pub fn constants() -> String {
         format!("#define STUD {STUD:?}\n#define LOGO vec2({x:?}, {y:?})\n#define UNIT {UNIT:?}\n"),
         // Five digits are a hundredth of a pixel across the logo.
         format!("#define TILT vec2({cos:.5}, {sin:.5})\n"),
-        format!("#define CAPSULES {CAPSULES}\n#define CHEST_SLOT {CHEST_SLOT}\n"),
+        format!("#define CAPSULES {CAPSULES}\n#define CHEST_SLOT {CHEST_SLOT}\n#define ROLES {ROLES}\n"),
     ]
     .concat()
 }

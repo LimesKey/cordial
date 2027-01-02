@@ -9,7 +9,8 @@ use std::io::Read as _;
 use libadwaita::gtk::{gdk, glib};
 use libadwaita::prelude::*;
 
-use super::rig::{Bounds, Rig};
+use super::body::Hangs;
+use super::rig::{Bounds, Rig, BODY};
 
 /// The most one file may have, unpacked. A detailed character's OBJ is 1.4 MB.
 pub const MOST_BYTES: usize = 8 * 1024 * 1024;
@@ -42,6 +43,12 @@ pub struct Part {
     pub corners: Vec<Corner>,
     /// Which of the pictures it wears, or `None` when it cannot be seen.
     pub picture: Option<usize>,
+    /// What shows where the picture is clear, for a part of the body: some heads have a
+    /// picture of the face alone. Anything else has a hole there.
+    pub skin: Option<[f32; 3]>,
+    /// For clothes, the two parts of the body each corner moves with and the second
+    /// one's share. Empty for what moves as a whole.
+    pub hangs: Hangs,
 }
 
 /// Rows from the top, four bytes a pixel.
@@ -89,15 +96,19 @@ pub fn read(files: &Files) -> Option<Avatar> {
                 Some(pictures.len() - 1)
             })
         });
+        part.skin = part.name.starts_with(BODY).then_some(worn.colour);
         part.picture = Some(texture.unwrap_or_else(|| {
             let rgba = worn.colour.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8).chain([255]).collect();
             pictures.push(Picture { width: 1, height: 1, rgba });
             pictures.len() - 1
         }));
     }
-    let parts: Vec<Part> = parts.into_iter().map(|(part, _)| part).collect();
-    let boxes: Vec<(&str, Bounds)> = parts.iter().map(|p| (p.name.as_str(), bounds(&p.corners))).collect();
-    let rig = Rig::new(&boxes)?;
+    let mut parts: Vec<Part> = parts.into_iter().map(|(part, _)| part).collect();
+    let pieces: Vec<_> = parts.iter().map(|p| (p.name.as_str(), bounds(&p.corners), &*p.corners)).collect();
+    let (rig, garments) = Rig::new(&pieces)?;
+    for (part, hangs) in parts.iter_mut().zip(garments) {
+        part.hangs = hangs.unwrap_or_default();
+    }
     Some(Avatar { parts, pictures, rig })
 }
 
@@ -171,7 +182,16 @@ fn parts(obj: &str, materials: &[Material]) -> Option<Vec<Dressed>> {
                 } else if parts.len() == MOST_PARTS {
                     return None;
                 } else {
-                    parts.push((Part { name: name.to_owned(), corners: Vec::new(), picture: None }, None));
+                    parts.push((
+                        Part {
+                            name: name.to_owned(),
+                            corners: Vec::new(),
+                            picture: None,
+                            skin: None,
+                            hangs: Vec::new(),
+                        },
+                        None,
+                    ));
                 }
             }
             Some("usemtl") => {
@@ -301,6 +321,15 @@ mod tests {
         let avatar = read(&files).unwrap();
         assert_eq!((avatar.pictures.len(), avatar.pictures[0].width), (1, 2));
         assert!(avatar.parts.iter().all(|p| p.picture == Some(0)));
+    }
+
+    /// Some heads are a clear picture with a face on it.
+    #[test]
+    fn only_the_body_has_skin_where_its_picture_is_clear() {
+        let mut files = made_up::files(6);
+        files.obj.extend(b"g Handle1\nusemtl Skin\nf 1/1/1 2/1/1 3/1/1\n");
+        let parts = read(&files).unwrap().parts;
+        assert_eq!((parts[0].skin, parts[6].skin), (Some([1.0, 0.5, 0.0]), None));
     }
 
     /// A name in the MTL is compared and never opened.

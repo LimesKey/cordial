@@ -1,15 +1,17 @@
 //! How the character sits: one rigid matrix for each body part.
 //!
-//! Roblox delivers an avatar standing, as a mesh per part and without joints.
-//! The parts are told apart by where they are, the joints follow from that, and
-//! a pose turns each part as a whole. Rounded parts overlap at the joints, which
-//! is what hides that nothing bends.
+//! Roblox delivers an avatar as a mesh per part and without joints, mostly standing.
+//! The parts are told apart by their texture or by where they are, the joints follow
+//! from that, and a pose turns each part as a whole. Rounded parts overlap at the
+//! joints, which is what hides that nothing bends. Only clothes do (`body.rs`).
 //!
 //! Units are studs: x right, y up, z towards the viewer. The origin is the point
 //! the character sits on.
 
+use super::body;
 use super::look::SLOPE;
 use super::math::*;
+use super::model::Corner;
 
 /// The corners of a part's box, as in Roblox's file: y up, the front is -z.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,7 +21,7 @@ pub struct Bounds {
 }
 
 impl Bounds {
-    fn middle(&self) -> Vec3 {
+    pub fn middle(&self) -> Vec3 {
         add(self.low, self.high).map(|c| c / 2.0)
     }
 }
@@ -120,7 +122,7 @@ const STANDS: f64 = -14.0;
 /// A part's rough shape, for the light it keeps from what is close to it.
 #[derive(Debug, Clone, Copy)]
 pub struct Capsule {
-    pub part: usize,
+    pub role: usize,
     /// Where the shaders look for it: what comes near the logo, then the chest
     /// and the head.
     pub slot: usize,
@@ -135,13 +137,13 @@ const HEAD_SLOT: usize = 8;
 pub const CAPSULES: usize = 9;
 
 impl Capsule {
-    fn new(part: usize, slot: usize, shape: Bounds) -> Capsule {
+    fn new(role: usize, slot: usize, shape: Bounds) -> Capsule {
         let sides = sub(shape.high, shape.low);
         let long = (1..3).fold(0, |k, i| if sides[i] > sides[k] { i } else { k });
         let radius = (sides[(long + 1) % 3] + sides[(long + 2) % 3]) / 4.0;
         let mut half = [0.0; 3];
         half[long] = (sides[long] / 2.0 - radius).max(0.01);
-        Capsule { part, slot, ends: [-1.0, 1.0].map(|k| add_scaled(shape.middle(), half, k)), radius }
+        Capsule { role, slot, ends: [-1.0, 1.0].map(|k| add_scaled(shape.middle(), half, k)), radius }
     }
 }
 
@@ -194,22 +196,22 @@ fn bump(t: f64, a: f64, b: f64, c: f64, d: f64) -> f64 {
     ease((t - a) / (b - a)) * (1.0 - ease((t - c) / (d - c)))
 }
 
-// What a body part is, as an index into `Rig::part` and the matrices.
-const HEAD: usize = 0;
-const HIPS: usize = 1;
-const CHEST: usize = 2;
-const ROLES: usize = 15;
-const LEG: usize = 0;
-const ARM: usize = 1;
+// What a body part is, as an index into the boxes and the matrices.
+pub const HEAD: usize = 0;
+pub const HIPS: usize = 1;
+pub const CHEST: usize = 2;
+pub const ROLES: usize = 15;
+pub const LEG: usize = 0;
+pub const ARM: usize = 1;
 /// Stage x: -1 is the character's right, the picture's left.
 const SIDES: [f64; 2] = [-1.0, 1.0];
 
-fn limb(what: usize, side: usize, piece: usize) -> usize {
+pub fn limb(what: usize, side: usize, piece: usize) -> usize {
     3 + what * 6 + side * 3 + piece
 }
 
 /// What is in each role: a part, a box, a matrix.
-type Roles<T> = [T; ROLES];
+pub type Roles<T> = [T; ROLES];
 
 /// Which part is in each role, told from where the middles of the body's parts
 /// are.
@@ -246,6 +248,18 @@ fn overlap(boxes: &Roles<Bounds>, low: usize, high: usize) -> f64 {
     (boxes[low].high[1] + boxes[high].low[1]) / 2.0
 }
 
+fn place(c: &Corner) -> Vec3 {
+    [0, 1, 2].map(|i| f64::from(c[i]))
+}
+
+/// The box around corners that `m` moves.
+fn around(corners: &[Corner], m: &Mat) -> Bounds {
+    let edge = |pick: fn(f64, f64) -> f64, from: f64| {
+        corners.iter().map(|c| at(m, place(c))).fold([from; 3], |e, p| std::array::from_fn(|i| pick(e[i], p[i])))
+    };
+    Bounds { low: edge(f64::min, f64::MAX), high: edge(f64::max, f64::MIN) }
+}
+
 fn joints(boxes: &Roles<Bounds>, build: &Build) -> [[Joints; 2]; 2] {
     let across = |role: usize| (boxes[role].low[0] + boxes[role].high[0]) / 2.0;
     let deep = |role: usize| (boxes[role].low[2] + boxes[role].high[2]) / 2.0;
@@ -277,37 +291,43 @@ fn joints(boxes: &Roles<Bounds>, build: &Build) -> [[Joints; 2]; 2] {
 /// The role each part moves with. An accessory rides on the part whose box is
 /// nearest to its middle. A limb has to be clearly nearer than the head or trunk:
 /// a tail hangs level with the legs and moves with the hips.
-fn follows(part: &Roles<Option<usize>>, boxes: &Roles<Bounds>, middle: &[Vec3]) -> Option<Vec<usize>> {
+fn follows(part: &Roles<Option<usize>>, boxes: &Roles<Bounds>, middle: &[Vec3], build: &Build) -> Option<Vec<usize>> {
     let distance = |role: usize, n: usize| {
         let (Bounds { low, high }, p) = (boxes[role], middle[n]);
         let gap = size(std::array::from_fn(|i| (low[i] - p[i]).max(0.0).max(p[i] - high[i])));
-        let to_middle = part[role].map_or(f64::MAX, |q| size(sub(middle[q], p)));
+        let to_middle = size(sub(boxes[role].middle(), p));
         (gap + if role <= CHEST { 0.0 } else { 0.3 }, to_middle)
     };
     let nearest = |n: usize| {
-        let used = (0..ROLES).filter(|&role| part[role].is_some()).map(|role| (role, distance(role, n)));
+        // A body of fifteen has them all, also those hidden under clothes.
+        let used = (0..ROLES).filter(|&role| build.pieces == 3 || part[role].is_some());
+        let used = used.map(|role| (role, distance(role, n)));
         used.min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))).map(|(role, _)| role)
     };
     (0..middle.len()).map(|n| part.iter().position(|&p| p == Some(n)).or_else(|| nearest(n))).collect()
 }
 
 /// The hips, the legs without the feet and the hands come near the logo.
-fn capsules(parts: &[(&str, Bounds)], part: &Roles<Option<usize>>, build: &Build) -> Vec<Capsule> {
+fn capsules(parts: &[Piece], part: &Roles<Option<usize>>, build: &Build) -> Vec<Capsule> {
     let mut close = vec![HIPS];
     for piece in 0..build.pieces.min(2) {
         close.extend([limb(LEG, 0, piece), limb(LEG, 1, piece)]);
     }
     close.extend([limb(ARM, 0, build.pieces - 1), limb(ARM, 1, build.pieces - 1)]);
     let slots = close.into_iter().enumerate().chain([(CHEST_SLOT, CHEST), (HEAD_SLOT, HEAD)]);
-    slots.filter_map(|(slot, role)| part[role].map(|n| Capsule::new(n, slot, parts[n].1))).collect()
+    slots.filter_map(|(slot, role)| part[role].map(|n| Capsule::new(role, slot, parts[n].1))).collect()
 }
+
+/// How the names of the body's own parts begin. What is worn has others.
+pub const BODY: &str = "Player";
+
+/// A part as the file has it: its name, its box and its corners.
+pub type Piece<'a> = (&'a str, Bounds, &'a [Corner]);
 
 #[derive(Clone)]
 pub struct Rig {
     build: &'static Build,
-    /// The part in each role. On an old body the hips are the chest.
-    part: Roles<Option<usize>>,
-    /// Their boxes, turned to face the viewer and standing on y = 0.
+    /// The box in each role, turned to face the viewer and standing on y = 0.
     boxes: Roles<Bounds>,
     waist: Vec3,
     neck: Vec3,
@@ -315,7 +335,7 @@ pub struct Rig {
     /// The role each part moves with, accessories included.
     follows: Vec<usize>,
     /// From the file's coordinates to those of `boxes`.
-    rest: Mat,
+    rest: Roles<Mat>,
     capsules: Vec<Capsule>,
     /// How far anything reaches up from the ground and to either side, accessories
     /// included.
@@ -323,45 +343,73 @@ pub struct Rig {
 }
 
 impl Rig {
-    /// `None` for a body that is not made of Roblox's six or fifteen parts in
-    /// their usual places.
-    pub fn new(parts: &[(&str, Bounds)]) -> Option<Rig> {
-        let ground = parts.iter().map(|(_, b)| b.low[1]).min_by(f64::total_cmp)?;
+    /// The rig, and for each part how it hangs on the body if it is a garment. `None`
+    /// for a body that is not made of Roblox's six or fifteen parts.
+    pub fn new(parts: &[Piece]) -> Option<(Rig, Vec<Option<body::Hangs>>)> {
+        let ground = parts.iter().map(|(_, b, _)| b.low[1]).min_by(f64::total_cmp)?;
         // A half turn, so x and z change sign and their ends change places.
         let turned: Vec<Bounds> = parts
             .iter()
-            .map(|(_, Bounds { low, high })| Bounds {
+            .map(|(_, Bounds { low, high }, _)| Bounds {
                 low: [-high[0], low[1] - ground, -high[2]],
                 high: [-low[0], high[1] - ground, -low[2]],
             })
             .collect();
         let middle: Vec<Vec3> = turned.iter().map(Bounds::middle).collect();
-        let body: Vec<usize> = (0..parts.len()).filter(|&n| parts[n].0.starts_with("Player")).collect();
-        let build = match body.len() {
-            6 => &SIX,
-            15 => &FIFTEEN,
+        let body: Vec<usize> = (0..parts.len()).filter(|&n| parts[n].0.starts_with(BODY)).collect();
+        let on_sheet = body::on_sheet(&body.iter().map(|&n| (n, parts[n].2)).collect::<Vec<_>>());
+        let (build, part) = match (on_sheet, body.len()) {
+            (Some(part), _) => (&FIFTEEN, part),
+            (None, 6) => (&SIX, roles(&body, &middle, &SIX)?),
+            (None, 15) => (&FIFTEEN, roles(&body, &middle, &FIFTEEN)?),
             _ => return None,
         };
-
-        let part = roles(&body, &middle, build)?;
+        let known = part.map(|n| n.map(|n| turned[n]));
         let nothing = Bounds { low: [0.0; 3], high: [0.0; 3] };
-        let boxes = part.map(|n| n.map_or(nothing, |n| turned[n]));
-        let waist = if build.trunk == 2 { overlap(&boxes, HIPS, CHEST) } else { boxes[HIPS].low[1] };
+        let mut boxes = if build.pieces == 3 { body::filled(&known) } else { known.map(|b| b.unwrap_or(nothing)) };
+        let follows = follows(&part, &boxes, &middle, build)?;
         let half_turn = [[-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
-        Some(Rig {
+        let mut rest = [mul(&shift([0.0, -ground, 0.0]), &half_turn); ROLES];
+        let mut garments = vec![None; parts.len()];
+        if build.pieces == 3 {
+            let bones = body::bones(&boxes);
+            for (n, (name, _, corners)) in parts.iter().enumerate() {
+                // Hair and masks go with the head, however long they are.
+                if !name.starts_with(BODY) && follows[n] != HEAD {
+                    let facing = |c: &Corner| [-f64::from(c[3]), f64::from(c[4]), -f64::from(c[5])];
+                    let points: Vec<_> = corners.iter().map(|c| [at(&rest[0], place(c)), facing(c)]).collect();
+                    garments[n] = body::garment(&points, &boxes, &bones);
+                }
+            }
+            let corners = part.map(|n| n.map_or(&[][..], |n| parts[n].2));
+            if let Some(back) = body::straightened(&bones, &corners) {
+                // Guessing where a hidden part was in a pose would be guessing twice.
+                if part.contains(&None) {
+                    return None;
+                }
+                rest = std::array::from_fn(|role| mul(&back[role], &rest[role]));
+                boxes = std::array::from_fn(|role| part[role].map_or(nothing, |n| around(parts[n].2, &rest[role])));
+                let ground = boxes.iter().map(|b| b.low[1]).fold(f64::MAX, f64::min);
+                let down = shift([0.0, -ground, 0.0]);
+                rest = rest.map(|m| mul(&down, &m));
+                boxes = boxes.map(|b| Bounds { low: at(&down, b.low), high: at(&down, b.high) });
+            }
+        }
+        let waist = if build.trunk == 2 { overlap(&boxes, HIPS, CHEST) } else { boxes[HIPS].low[1] };
+        let rig = Rig {
             build,
             waist: [0.0, waist, 0.0],
             neck: [0.0, overlap(&boxes, CHEST, HEAD), 0.0],
             joints: joints(&boxes, build),
-            follows: follows(&part, &boxes, &middle)?,
-            rest: mul(&shift([0.0, -ground, 0.0]), &half_turn),
+            follows,
+            rest,
             capsules: capsules(parts, &part, build),
             reach: turned.iter().fold([0.0, 0.0], |[up, aside], Bounds { low, high }| {
                 [high[1].max(up), high[0].max(-low[0]).max(aside)]
             }),
-            part,
             boxes,
-        })
+        };
+        Some((rig, garments))
     }
 
     pub fn capsules(&self) -> &[Capsule] {
@@ -371,18 +419,28 @@ impl Rig {
     /// The slot of the chest or the head when a part, by its number, is that or
     /// moves with it: what is worn there is not to be shaded by it. Or -1.
     pub fn own(&self, part: usize) -> i32 {
-        // An old body's hips are its chest.
-        let on = self.part[self.follows[part]];
-        let worn = [(CHEST, CHEST_SLOT), (HEAD, HEAD_SLOT)].into_iter().find(|&(role, _)| self.part[role] == on);
-        worn.map_or(-1, |(_, slot)| slot as i32)
+        match self.follows[part] {
+            HEAD => HEAD_SLOT as i32,
+            CHEST => CHEST_SLOT as i32,
+            // An old body's hips are its chest.
+            HIPS if self.build.trunk == 1 => CHEST_SLOT as i32,
+            _ => -1,
+        }
     }
 
-    /// A matrix for each part, in the order they were given to [`Rig::new`],
-    /// from the file's coordinates to the stage's. `t` goes round after
-    /// [`LENGTH`].
-    pub fn pose(&self, t: f64, air: &Air) -> Vec<Mat> {
-        let moved = self.sit(t, air);
-        self.follows.iter().map(|&role| mul(&moved[role], &self.rest)).collect()
+    /// The role a part moves with, by its number.
+    pub fn role(&self, part: usize) -> usize {
+        self.follows[part]
+    }
+
+    /// A matrix for each role, from the file's coordinates to the stage's. `t` goes
+    /// round after [`LENGTH`].
+    pub fn pose(&self, t: f64, air: &Air) -> Roles<Mat> {
+        self.with_rest(self.sit(t, air))
+    }
+
+    fn with_rest(&self, moved: Roles<Mat>) -> Roles<Mat> {
+        std::array::from_fn(|role| mul(&moved[role], &self.rest[role]))
     }
 
     fn sit(&self, t: f64, air: &Air) -> Roles<Mat> {
@@ -401,7 +459,7 @@ impl Rig {
 
     /// The same in the sleigh, facing z with the legs forward, and where the hands
     /// hold the reins, the character's right one first.
-    pub fn ride(&self, t: f64) -> (Vec<Mat>, [Vec3; 2]) {
+    pub fn ride(&self, t: f64) -> (Roles<Mat>, [Vec3; 2]) {
         let t = t.rem_euclid(LENGTH);
         let (breath, shake) = (wave(t, 4.0, 0.0), wave(t, 3.0, 0.25));
         // To the viewer, and once ahead.
@@ -434,11 +492,11 @@ impl Rig {
             let up = ((high[1] - low[1]) / 2.0).min(0.3);
             at(&m[hand], [(low[0] + high[0]) / 2.0, low[1] + up, (low[2] + high[2]) / 2.0])
         });
-        (self.follows.iter().map(|&role| mul(&m[role], &self.rest)).collect(), hands)
+        (self.with_rest(m), hands)
     }
 
     /// The same standing on y = 0, waving soon after 0 and once in every round.
-    pub fn stand(&self, t: f64) -> Vec<Mat> {
+    pub fn stand(&self, t: f64) -> Roles<Mat> {
         let t = t.rem_euclid(LENGTH);
         let go = bump(t, 0.5, 1.4, 4.4, 5.5);
         let look = bump(t, 12.0, 13.0, 16.0, 17.0);
@@ -473,7 +531,7 @@ impl Rig {
             let joints = aim(resting, shoulder, add_scaled(way, up, go * go), bend, 0.02);
             self.reach(&mut m, side, joints, facing([0.0, 0.0, 1.0]));
         }
-        self.follows.iter().map(|&role| mul(&m[role], &self.rest)).collect()
+        self.with_rest(m)
     }
 
     fn trunk(&self, m: &mut Roles<Mat>, t: f64, go: f64, air: &Air) {
@@ -536,7 +594,11 @@ impl Rig {
         let facing = |p: Vec3| at(&ry(YAW), p);
         let shoulder = at(&m[CHEST], self.joints[ARM][side].0);
         let arm = self.boxes[limb(ARM, side, 0)];
-        let wide = if s > 0.0 { arm.high[0] } else { -arm.low[0] } - build.hand;
+        let mut wide = if s > 0.0 { arm.high[0] } else { -arm.low[0] } - build.hand;
+        if build.pieces == 3 {
+            // Under the wrist, or thick arms stand off from the body.
+            wide = wide.min(self.joints[ARM][side].2[0] * s + 0.1);
+        }
         let rim = at(&rz(SLOPE), [s * wide * YAW.to_radians().cos(), build.above[side], -0.6 + 0.2 * s]);
         let mut target = if go > 0.0 {
             let wag = wave(t, 0.8, 0.0) * bump(t, 17.7, 18.1, 20.3, 20.8);
@@ -597,7 +659,12 @@ mod tests {
     }
 
     fn rig(parts: &[(String, Bounds)]) -> Option<Rig> {
-        Rig::new(&parts.iter().map(|(n, b)| (n.as_str(), *b)).collect::<Vec<_>>())
+        Some(Rig::new(&parts.iter().map(|(n, b)| (n.as_str(), *b, &[][..])).collect::<Vec<_>>())?.0)
+    }
+
+    /// The matrix of each part.
+    fn each(rig: &Rig, moved: &Roles<Mat>) -> Vec<Mat> {
+        rig.follows.iter().map(|&role| moved[role]).collect()
     }
 
     /// The made-up body with this many parts.
@@ -615,7 +682,14 @@ mod tests {
             let m = mul(&seat, m);
             [b.low, b.high, [b.high[0], b.low[1], b.low[2]]].map(|p| at(&m, p))
         };
-        rig.pose(t, &now.air).iter().zip(parts).map(corners).collect()
+        each(rig, &rig.pose(t, &now.air)).iter().zip(parts).map(corners).collect()
+    }
+
+    /// The part in a role.
+    fn of(rig: &Rig, role: usize) -> usize {
+        // An old body's chest is in both roles of the trunk.
+        let found = |role: usize| rig.follows.iter().position(|&r| r == role);
+        found(role).or_else(|| found(HIPS)).unwrap()
     }
 
     /// `rig_expected.json` with its bodies and its times, and the rest from the
@@ -687,10 +761,10 @@ mod tests {
             }
             let rig = rig(&parts).unwrap();
             assert_eq!(rig.follows[count], HEAD);
-            assert_eq!(rig.part[rig.follows[count + 1]], rig.part[HIPS]);
             // The trunk is one part in the old bodies.
+            assert!(rig.follows[count + 1] == HIPS || count == 6 && rig.follows[count + 1] == CHEST);
             assert_eq!([rig.own(count), rig.own(count + 1)], [8, if count == 6 { 7 } else { -1 }]);
-            assert_eq!(rig.pose(0.0, &Air::default()).len(), count + 3);
+            assert_eq!(rig.follows.len(), count + 3);
         }
     }
 
@@ -741,8 +815,9 @@ mod tests {
             let rig = rig(&parts).unwrap();
             for (t, waves) in [(0.0, false), (3.0, true), (10.0, false), (14.0, false)] {
                 let moved = rig.stand(t);
-                let middle = |role: usize| rig.part[role].map(|n| at(&moved[n], parts[n].1.middle())).unwrap();
-                let lowest = moved.iter().zip(&parts).map(|(m, (_, b))| at(m, b.low)[1]).fold(f64::MAX, f64::min);
+                let middle = |role: usize| at(&moved[role], parts[of(&rig, role)].1.middle());
+                let lowest =
+                    each(&rig, &moved).iter().zip(&parts).map(|(m, (_, b))| at(m, b.low)[1]).fold(f64::MAX, f64::min);
                 assert!(lowest.abs() < 1e-6, "{count} at {t}: {lowest}");
                 assert!(middle(HEAD)[1] > middle(CHEST)[1]);
                 let hands = [0, 1].map(|side| middle(limb(ARM, side, rig.build.pieces - 1)));
@@ -759,7 +834,7 @@ mod tests {
             let rig = rig(&parts).unwrap();
             for t in [0.0, 8.0, 18.0] {
                 let (moved, hands) = rig.ride(t);
-                let middle = |role: usize| rig.part[role].map(|n| at(&moved[n], parts[n].1.middle())).unwrap();
+                let middle = |role: usize| at(&moved[role], parts[of(&rig, role)].1.middle());
                 assert!(middle(HEAD)[1] > middle(CHEST)[1] && middle(CHEST)[1] > 0.5);
                 for (side, s) in SIDES.into_iter().enumerate() {
                     let thigh = middle(limb(LEG, side, 0));

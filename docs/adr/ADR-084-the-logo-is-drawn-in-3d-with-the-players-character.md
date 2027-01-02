@@ -91,6 +91,19 @@ only to somebody signed in.
     is under decision 8's rules for what moves, but not the **3D logo** switch, because
     it needs no 3D: no game running, no power saver, animations on. The snow on the
     shelf gets deeper with time and is not kept for the next start.
+15. **A part of the body is known by its place in the texture** (2027-01-02;
+    `character::body`). Roblox's file has no joints or names. It leaves out parts that
+    clothes hide, and it is in the pose the player chose for their picture. Telling
+    parts apart by where they are refused the first kind and scattered the second.
+    Bodies of fifteen parts use one of two texture layouts. A hidden part is taken from
+    its twin or a plain body, and a posed body is stood up straight first. Layered
+    clothes are one mesh over several parts, so each corner moves with the one or two
+    nearest. A body with a texture of its own is still read by place, and one that is
+    both posed and partly hidden is not drawn.
+
+    Roblox's own renderer and rig were asked for and are not used: they are inside the
+    engine, which the launcher does not load, and would need a second engine started
+    and signed in for one figure.
 
 ## Evidence
 
@@ -111,6 +124,10 @@ renderers draws the window decides how much that is (ADR-047).
 Standing still after the entrance except for a box around the character was
 considered and left: the sheen moves over about 40% of the logo, by up to 20 of 255
 steps, and would stop.
+
+On 2027-01-02, same machine, 35 characters saved from Roblox's service: three were not
+drawn and two fell apart, and now all 35 are whole. A frame with three layered garments
+takes 0.30 ms, where it took 0.27.
 
 Not measured: a graphics card between those two. That 12 ms is the right limit is
 a guess.

@@ -1,9 +1,11 @@
 // The character. skin is read as linear light. A texel that is not there is a
-// hole: hair is often cut out this way.
+// hole: hair is often cut out this way. On the body it shows the skin, `under`.
 uniform sampler2D skin;
+uniform vec4 under;
 uniform int own;                    // the chest or head this part is or is worn on
 void main() {
     vec4 worn = texture(skin, t);
+    if (under.a > 0.) worn = vec4(mix(pow(under.rgb, vec3(2.2)), worn.rgb, worn.a), 1.);
     if (worn.a < .25) discard;
     vec3 N = normalize(n), V = normalize(eye - p);
     float facing = dot(N, light), lit = max(facing, 0.) * shadow(facing), o = near(N, 0);

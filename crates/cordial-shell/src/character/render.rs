@@ -48,10 +48,13 @@ pub enum Scene {
 
 /// A part of the character.
 struct Mesh {
-    part: usize,
+    /// Which part of the body it moves with, or `None` for clothes that bend.
+    role: Option<usize>,
     array: u32,
     corners: c_int,
     texture: u32,
+    /// The colour where the texture is clear, or nothing at all.
+    skin: [f32; 4],
     own: i32,
 }
 
@@ -62,6 +65,7 @@ struct Program {
     model: c_int,
     sun: c_int,
     own: c_int,
+    under: c_int,
     extrusion: c_int,
     shadow_strength: c_int,
     shadow_blur: c_int,
@@ -88,7 +92,7 @@ struct Frame {
     drift: (f64, f64),
     low: [[f32; 4]; rig::CAPSULES],
     high: [[f32; 4]; rig::CAPSULES],
-    /// None while the character is not there.
+    /// One for each part of a body. None while the character is not there.
     parts: Vec<Mat>,
     reins: Vec<Mat>,
 }
@@ -173,15 +177,15 @@ impl Renderer {
             return Err("not four programs".into());
         };
         let (mut arrays, mut buffers) = (Vec::new(), Vec::new());
-        let mut upload = |corners: &[Corner], order: &[u16]| {
-            let (array, made) = upload(&gl, corners, order);
+        let mut upload = |corners: &[Corner], order: &[u16], hangs: &[[f32; 3]]| {
+            let (array, made) = upload(&gl, corners, order, hangs);
             arrays.push(array);
             buffers.extend(made);
             array
         };
         let solid = logo::logo();
-        let logo = (upload(&solid.corners, &solid.order), solid.order.len() as c_int);
-        let backdrop = upload(&look::backdrop(), &[]);
+        let logo = (upload(&solid.corners, &solid.order, &[]), solid.order.len() as c_int);
+        let backdrop = upload(&look::backdrop(), &[], &[]);
         let mut slant = 0;
         // SAFETY: both ask for one number. A driver that cannot do it leaves the 0
         // and an error, taken here or `checked` would find it.
@@ -194,12 +198,14 @@ impl Renderer {
         let mut textures: Vec<u32> = pictures.iter().map(|p| picture(&gl, p, slant)).collect::<Result<_, _>>()?;
         let mesh = |(part, p): (usize, &Part)| {
             let texture = *textures.get(p.picture?)?;
-            let (array, corners) = (upload(&p.corners, &[]), p.corners.len() as c_int);
-            Some(Mesh { part, array, corners, texture, own: avatar?.rig.own(part) })
+            let (array, corners, rig) = (upload(&p.corners, &[], &p.hangs), p.corners.len() as c_int, &avatar?.rig);
+            let role = p.hangs.is_empty().then(|| rig.role(part));
+            let skin = p.skin.map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0]);
+            Some(Mesh { role, array, corners, texture, skin, own: rig.own(part) })
         };
         let meshes = parts.iter().enumerate().filter_map(mesh).collect();
         let (corners, colour) = riding::rein();
-        let rein = (upload(&corners, &[]), corners.len() as c_int, picture(&gl, &colour, slant)?);
+        let rein = (upload(&corners, &[], &[]), corners.len() as c_int, picture(&gl, &colour, slant)?);
         textures.push(rein.2);
         let shadows = shadow_map(&gl);
         let (eye, brand) = match scene {
@@ -292,7 +298,7 @@ impl Renderer {
             };
             frame.parts = parts.iter().map(|m| math::mul(&seat, m)).collect();
             for c in rig.capsules() {
-                let [[x, y, z], [a, b, d]] = c.ends.map(|p| math::at(&frame.parts[c.part], p));
+                let [[x, y, z], [a, b, d]] = c.ends.map(|p| math::at(&frame.parts[c.role], p));
                 frame.low[c.slot] = [x, y, z, c.radius * scale].map(|v| v as f32);
                 frame.high[c.slot] = [a, b, d, 0.0].map(|v| v as f32);
             }
@@ -407,16 +413,19 @@ impl Renderer {
         unsafe {
             self.begin(program, view, frame);
             gl.glActiveTexture(gl::TEXTURE0);
-            for mesh in &self.meshes {
-                let Some(at) = frame.parts.get(mesh.part) else { continue };
-                gl.glUniformMatrix4fv(program.model, 1, 1, floats(at).as_ptr());
+            let all: Vec<[f32; 16]> = frame.parts.iter().map(floats).collect();
+            for mesh in self.meshes.iter().filter(|_| !all.is_empty()) {
+                let at = mesh.role.map_or(&all[..], |role| &all[role..=role]);
+                gl.glUniformMatrix4fv(program.model, at.len() as c_int, 1, at.as_ptr().cast());
                 gl.glUniform1i(program.own, mesh.own);
+                gl.glUniform4fv(program.under, 1, mesh.skin.as_ptr());
                 gl.glBindTexture(gl::TEXTURE_2D, mesh.texture);
                 gl.glBindVertexArray(mesh.array);
                 gl.glDrawArrays(gl::TRIANGLES, 0, mesh.corners);
             }
             let (array, corners, colour) = self.rein;
             gl.glUniform1i(program.own, -1);
+            gl.glUniform4fv(program.under, 1, [0.0f32; 4].as_ptr());
             gl.glBindTexture(gl::TEXTURE_2D, colour);
             gl.glBindVertexArray(array);
             for at in &frame.reins {
@@ -502,6 +511,7 @@ fn program(gl: &Gl, version: &str, vertex: &str, fragment: &str) -> Result<Progr
             model: at("model"),
             sun: at("sun"),
             own: at("own"),
+            under: at("under"),
             extrusion: at("extrusion"),
             shadow_strength: at("shadow_strength"),
             shadow_blur: at("shadow_blur"),
@@ -522,15 +532,16 @@ unsafe fn uniform(gl: &Gl, program: u32, name: &str) -> c_int {
     unsafe { gl.glGetUniformLocation(program, name.as_ptr()) }
 }
 
-/// The array and its buffers. An empty `order` is for corners drawn as they come.
-fn upload(gl: &Gl, corners: &[Corner], order: &[u16]) -> (u32, [u32; 2]) {
-    let (mut array, mut buffers) = (0, [0; 2]);
+/// The array and its buffers. An empty `order` is for corners drawn as they come, and
+/// without `hangs` they all move with the first matrix.
+fn upload(gl: &Gl, corners: &[Corner], order: &[u16], hangs: &[[f32; 3]]) -> (u32, [u32; 3]) {
+    let (mut array, mut buffers) = (0, [0; 3]);
     let stride = std::mem::size_of::<Corner>();
     // SAFETY: OpenGL copies the corners before the call returns, and the three
     // attributes lie inside one corner.
     unsafe {
         gl.glGenVertexArrays(1, &mut array);
-        gl.glGenBuffers(2, buffers.as_mut_ptr());
+        gl.glGenBuffers(3, buffers.as_mut_ptr());
         gl.glBindVertexArray(array);
         gl.glBindBuffer(gl::ARRAY_BUFFER, buffers[0]);
         let size = std::mem::size_of_val(corners) as isize;
@@ -543,6 +554,14 @@ fn upload(gl: &Gl, corners: &[Corner], order: &[u16]) -> (u32, [u32; 2]) {
         for (index, (size, start)) in [(3, 0usize), (3, 12), (2, 24)].into_iter().enumerate() {
             gl.glEnableVertexAttribArray(index as u32);
             gl.glVertexAttribPointer(index as u32, size, gl::FLOAT, 0, stride as c_int, start as *const c_void);
+        }
+        // One for each corner, or OpenGL would read past their end.
+        if hangs.len() == corners.len() && !hangs.is_empty() {
+            gl.glBindBuffer(gl::ARRAY_BUFFER, buffers[2]);
+            let size = std::mem::size_of_val(hangs) as isize;
+            gl.glBufferData(gl::ARRAY_BUFFER, size, hangs.as_ptr().cast(), gl::STATIC_DRAW);
+            gl.glEnableVertexAttribArray(3);
+            gl.glVertexAttribPointer(3, 3, gl::FLOAT, 0, 12, null());
         }
         gl.glBindVertexArray(0);
     }

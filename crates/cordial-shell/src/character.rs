@@ -4,6 +4,7 @@
 //! something to show and has seen that the graphics card is quick enough.
 //! Whatever goes wrong leaves the flat logo as it was.
 
+mod body;
 mod entrance;
 mod fetch;
 mod gl;
