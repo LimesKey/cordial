@@ -3,6 +3,9 @@
 //! that nothing would look at a flag, so the signal ends the process as it does any
 //! other program, and the launcher shows the crash page with that line in it.
 //!
+//! The line for log reports also says whether the sender is this process's parent,
+//! its own child or neither.
+//!
 //! The names of the sender and its parent go on a line of their own, whose target
 //! log reports leave out: they stay in the session's log and are never sent.
 //!
@@ -94,6 +97,9 @@ fn report(signal: c_int, info: &libc::siginfo_t, pumped: bool) {
                     let _ = write!(names, ", child of ");
                     describe(parent, &mut out, &mut names);
                 }
+                // SAFETY: both only return a number.
+                let (ours, me) = unsafe { (libc::getppid(), libc::getpid()) };
+                let _ = write!(out, "; sent by {}", relation(pid, parent, ours, me));
                 let _ = writeln!(names);
             }
         }
@@ -101,6 +107,21 @@ fn report(signal: c_int, info: &libc::siginfo_t, pumped: bool) {
     let _ = writeln!(out);
     out.flush();
     names.flush();
+}
+
+/// What `sender`, a child of `senders_parent` (0 if not known), is to process `me`,
+/// a child of `parent`. Fixed words, as log reports send them.
+fn relation(sender: c_int, senders_parent: c_int, parent: c_int, me: c_int) -> &'static str {
+    if sender == parent {
+        "its parent"
+    } else if senders_parent == me {
+        "its own child"
+    } else if senders_parent == 0 {
+        // `kill` has often ended already, so whose child it was is not known.
+        "a process other than its parent that could not be read"
+    } else {
+        "another process"
+    }
 }
 
 /// Write `process 12` to `out` and `process 12 "bash"` to `names`, and return its
@@ -141,6 +162,14 @@ fn name_and_parent(stat: &[u8]) -> Option<(&[u8], c_int)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sender_is_the_parent_a_child_or_another() {
+        assert_eq!(relation(10, 1, 10, 20), "its parent");
+        assert_eq!(relation(30, 20, 10, 20), "its own child");
+        assert_eq!(relation(30, 10, 10, 20), "another process");
+        assert_eq!(relation(30, 0, 10, 20), "a process other than its parent that could not be read");
+    }
 
     #[test]
     fn a_stat_line_gives_the_name_and_the_parent() {
