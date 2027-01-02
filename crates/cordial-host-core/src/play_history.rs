@@ -67,7 +67,9 @@ fn add_to(games: &mut Vec<Played>, mut entry: Played) {
     if let Some(at) = games.iter().position(|game| game.universe == entry.universe) {
         let old = games.remove(at);
         entry.seconds = entry.seconds.saturating_add(old.seconds);
-        if entry.name.is_empty() {
+        // Place 0 is what 0.37.10 and before saved with Roblox's placeholder for a restricted
+        // game, so nothing of such an entry is worth keeping.
+        if entry.name.is_empty() && old.place != 0 {
             (entry.name, entry.creator, entry.place) = (old.name, old.creator, old.place);
         }
     }
@@ -240,6 +242,15 @@ mod tests {
         add(dir.path(), session(1, 1)).unwrap();
         add(dir.path(), Played { universe: 1, place: 99, seconds: 1, ..Default::default() }).unwrap();
         assert_eq!(load(dir.path()).unwrap(), [session(1, 2)]);
+    }
+
+    #[test]
+    fn a_saved_placeholder_for_a_restricted_game_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        add(dir.path(), Played { universe: 1, name: "[TITLE UNAVAILABLE]".into(), ..Default::default() }).unwrap();
+        let joined = Played { universe: 1, place: 99, ..Default::default() };
+        add(dir.path(), joined.clone()).unwrap();
+        assert_eq!(load(dir.path()).unwrap(), [joined]);
     }
 
     #[test]

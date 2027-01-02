@@ -548,6 +548,11 @@ fn parse_details(answer: &Value) -> HashMap<u64, Details> {
     entries
         .iter()
         .filter_map(|entry| {
+            // Creator 0 is the "[TITLE UNAVAILABLE]" by "[UNKNOWN]" that a restricted game
+            // answers with. Left out, the launcher keeps the name it has.
+            if entry["creator"]["id"] == 0 {
+                return None;
+            }
             let updated = entry["updated"].as_str().and_then(|at| glib::DateTime::from_iso8601(at, None).ok());
             let details = Details {
                 name: shown(entry["name"].as_str().unwrap_or_default()),

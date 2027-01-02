@@ -217,6 +217,7 @@ fn details_are_read_by_id_and_a_date_is_a_time() {
         { "id": 7, "name": " A\ngame ", "playing": 12, "updated": "1970-01-02T00:00:00.007Z", "rootPlaceId": 70,
           "creator": { "name": "Right", "hasVerifiedBadge": true } },
         { "id": 8, "updated": "soon" }, { "name": "no id" },
+        { "id": 9, "name": "[TITLE UNAVAILABLE]", "creator": { "id": 0, "name": "[UNKNOWN]" } },
     ] });
     let details = parse_details(&answer);
     let expected = Details {
