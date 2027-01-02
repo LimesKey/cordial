@@ -107,22 +107,22 @@ pub fn game_details(universe_id: u64) -> Option<GameDetails> {
         |c| &mut c.details,
         universe_id,
         Instant::now(),
-        || {
-            Ok(fetch_json(&url, "game details")?.and_then(|v| {
-                let entry = v.get("data")?.as_array()?.first()?;
-                Some(GameDetails {
-                    name: entry.get("name")?.as_str()?.to_string(),
-                    creator: entry
-                        .get("creator")
-                        .and_then(|c| c.get("name"))
-                        .and_then(|n| n.as_str())
-                        .unwrap_or_default()
-                        .to_string(),
-                    root_place: entry.get("rootPlaceId").and_then(|id| id.as_u64()),
-                })
-            }))
-        },
+        || Ok(fetch_json(&url, "game details")?.and_then(|v| details_in(&v))),
     )
+}
+
+fn details_in(value: &serde_json::Value) -> Option<GameDetails> {
+    let entry = value.get("data")?.as_array()?.first()?;
+    // Asked without an account, a game Roblox restricts answers with "[TITLE UNAVAILABLE]" by
+    // "[UNKNOWN]" (creator 0) and root place 0. That is no answer about its name.
+    if entry["creator"]["id"] == 0 {
+        return None;
+    }
+    Some(GameDetails {
+        name: entry.get("name")?.as_str()?.to_string(),
+        creator: entry["creator"]["name"].as_str().unwrap_or_default().to_string(),
+        root_place: entry["rootPlaceId"].as_u64(),
+    })
 }
 
 /// Both thumbnail endpoints answer the same envelope: `data[0].imageUrl`, with
@@ -223,6 +223,17 @@ mod tests {
 
         assert_eq!(ask(2, start, Ok(None)), (None, true));
         assert_eq!(ask(2, later, Ok(Some("url"))), (None, false), "Roblox has none, and said so");
+    }
+
+    #[test]
+    fn the_placeholder_for_a_restricted_game_is_not_its_name() {
+        let answer = |id, name: &str| {
+            details_in(
+                &serde_json::json!({"data": [{"name": name, "rootPlaceId": id, "creator": {"id": id, "name": "Ann"}}]}),
+            )
+        };
+        assert_eq!(answer(0, "[TITLE UNAVAILABLE]"), None);
+        assert_eq!(answer(7, "Obby").map(|d| d.name), Some("Obby".to_string()));
     }
 
     #[test]
