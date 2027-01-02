@@ -84,8 +84,8 @@ pub fn set_background(background: bool) {
 struct Sample {
     pump_ticks: u64,
     presents: u64,
-    /// The engine has a Vulkan present function to call. Without one it is on
-    /// OpenGL ES or has no surface yet, and zero presents means nothing.
+    /// The engine has a Vulkan present function to call, so zero presents means
+    /// something. It may still draw with OpenGL ES, if its Vulkan setup failed.
     can_present: bool,
     background: bool,
 }
@@ -372,6 +372,13 @@ fn log_main_stack(main_tid: i64) {
     }
 }
 
+/// Frames the engine has handed over, by Vulkan or by OpenGL ES. One that asked for
+/// Vulkan's present function and then fell back to OpenGL ES only ever swaps.
+fn frames_presented() -> u64 {
+    use super::glcount::{QUEUE_PRESENT, SWAP_BUFFERS};
+    QUEUE_PRESENT.load(Ordering::Relaxed) + SWAP_BUFFERS.load(Ordering::Relaxed)
+}
+
 fn report(main_tid: i64, s: Sample, pump: Option<Change>, draw: Option<Change>, pump_stalled: bool) {
     match pump {
         Some(Change::Began(n)) => tracing::warn!(
@@ -451,7 +458,7 @@ pub fn start(presents_expected: bool) -> Guard {
             at = Instant::now();
             let s = Sample {
                 pump_ticks: PUMP_TICKS.load(Ordering::Relaxed),
-                presents: super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed),
+                presents: frames_presented(),
                 can_present: presents_expected && super::vulkan::can_present(),
                 background: BACKGROUND.load(Ordering::Relaxed),
             };
@@ -669,6 +676,13 @@ mod tests {
             "the presenting thread: Main S in dma_fence_wait; all threads: R (E), S in dma_fence_wait (Main), \
              4x S in futex_do_wait"
         );
+    }
+
+    #[test]
+    fn opengl_es_swaps_count_as_frames() {
+        let before = frames_presented();
+        super::super::glcount::SWAP_BUFFERS.fetch_add(1, Ordering::Relaxed);
+        assert!(frames_presented() > before);
     }
 
     #[test]
