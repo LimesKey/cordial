@@ -22,6 +22,7 @@ use crate::gtk_renderer;
 use crate::nvidia::{self, FlatpakGl};
 use crate::profile;
 use crate::vulkan_probe::{self, Device, Failure, Kind};
+use cordial_host_core::free_bytes;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -1066,23 +1067,6 @@ fn device_of(path: &Path) -> Option<u64> {
         probe = probe.parent()?.to_path_buf();
     }
     std::fs::metadata(probe).ok().map(|m| m.dev())
-}
-
-fn free_bytes(path: &Path) -> Option<u64> {
-    let mut probe = path.to_path_buf();
-    while !probe.exists() {
-        probe = probe.parent()?.to_path_buf();
-    }
-    let c = std::ffi::CString::new(probe.as_os_str().as_encoded_bytes()).ok()?;
-    // SAFETY: `statvfs` is a plain C struct of integers, for which all-zero
-    // is a valid value; the call below overwrites it.
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `c` is NUL-terminated and outlives the call; `stat` is a valid
-    // out-parameter of the right type.
-    if unsafe { libc::statvfs(c.as_ptr(), &mut stat) } != 0 {
-        return None;
-    }
-    Some(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
 /// Which profiles are open in a running client, as a count only: a profile name

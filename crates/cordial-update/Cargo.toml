@@ -54,3 +54,4 @@ rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 # dev-dependency: `deno::install` takes its directory as a parameter precisely
 # so a downloader and a sandbox stay independent at build time.
 cordial-plugins = { path = "../cordial-plugins" }
+tempfile = "3"

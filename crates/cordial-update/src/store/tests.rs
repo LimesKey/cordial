@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn removing_refuses_the_newest_build_and_a_pinned_one_and_takes_the_rest() {
-    let scratch = Scratch::new("remove");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join(BUILDS);
     for v in ["1.0", "2.0", "3.0"] {
         launchable(&root, v);
@@ -27,26 +27,6 @@ fn launchable(root: &Path, version: &str) -> PathBuf {
     std::fs::write(dir.join(crate::install::BASE_APK), format!("apk {version}")).unwrap();
     record_signer(&dir, &"ab".repeat(32)).unwrap();
     dir
-}
-
-/// A scratch directory that deletes itself, so these tests need no
-/// dependency the workspace does not already have.
-struct Scratch(PathBuf);
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("cordial-store-test-{}-{}", tag, std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 fn build(root: &Path, version: &str) -> PathBuf {
@@ -84,7 +64,7 @@ fn versions_compare_numerically_rather_than_as_text() {
 
 #[test]
 fn the_store_lists_newest_first_and_skips_what_is_not_a_build() {
-    let scratch = Scratch::new("list");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     build(root, "2.734.0.917");
     build(root, "2.738.0.1393");
@@ -100,7 +80,7 @@ fn the_store_lists_newest_first_and_skips_what_is_not_a_build() {
 
 #[test]
 fn the_current_link_names_the_entry_it_points_at() {
-    let scratch = Scratch::new("link");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("builds");
     let live = scratch.path().join("lib/x86_64");
     std::fs::create_dir_all(&root).unwrap();
@@ -120,7 +100,7 @@ fn the_current_link_names_the_entry_it_points_at() {
 /// link.
 #[test]
 fn a_real_directory_is_never_replaced_by_a_link_behind_your_back() {
-    let scratch = Scratch::new("refuse");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("builds");
     std::fs::create_dir_all(&root).unwrap();
     let live = scratch.path().join("lib/x86_64");
@@ -137,7 +117,7 @@ fn a_real_directory_is_never_replaced_by_a_link_behind_your_back() {
 /// ever: `gc_in` keeps the newest, the pin and one spare, and removes the rest.
 #[test]
 fn gc_keeps_the_newest_the_pin_and_one_spare_on_disk() {
-    let scratch = Scratch::new("gc-disk");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     for v in ["2.730.0.1", "2.734.0.917", "2.738.0.1393", "2.740.0.5", "2.742.0.9"] {
         build(root, v);
@@ -152,7 +132,7 @@ fn gc_keeps_the_newest_the_pin_and_one_spare_on_disk() {
 
 #[test]
 fn gc_removes_working_folders_only_once_nobody_can_be_using_them() {
-    let scratch = Scratch::new("gc-abandoned");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     build(root, "2.742.0.9");
     let day = std::time::Duration::from_secs(24 * 60 * 60);
@@ -177,7 +157,7 @@ fn gc_removes_working_folders_only_once_nobody_can_be_using_them() {
 
 #[test]
 fn an_entry_says_whether_anything_has_ever_loaded_it() {
-    let scratch = Scratch::new("loaded");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     let dir = build(root, "2.738.0.1393");
     assert_eq!(list_in(root)[0].loaded_by, None, "fetched and never launched");
@@ -190,7 +170,7 @@ fn an_entry_says_whether_anything_has_ever_loaded_it() {
 /// write to `live/libroblox.so` lands *inside* the build being kept.
 #[test]
 fn detaching_leaves_the_entry_alone_and_the_slot_writable() {
-    let scratch = Scratch::new("detach");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("builds");
     let live = scratch.path().join("lib/x86_64");
     std::fs::create_dir_all(&root).unwrap();
@@ -209,7 +189,7 @@ fn detaching_leaves_the_entry_alone_and_the_slot_writable() {
 
 #[test]
 fn a_content_hash_round_trips_through_its_file() {
-    let scratch = Scratch::new("hash-roundtrip");
+    let scratch = tempfile::tempdir().unwrap();
     let dir = build(scratch.path(), "2.738.0.1393");
     assert_eq!(content_hash(&dir), None, "nothing recorded yet");
 
@@ -222,7 +202,7 @@ fn a_content_hash_round_trips_through_its_file() {
 /// so that an ordinary launch never rehashes 100+ MB of engine.
 #[test]
 fn ensure_content_hash_computes_once_and_trusts_what_it_recorded() {
-    let scratch = Scratch::new("hash-ensure");
+    let scratch = tempfile::tempdir().unwrap();
     let dir = build(scratch.path(), "2.738.0.1393");
     std::fs::write(dir.join(crate::engine::LIBRARY), b"the real engine bytes").unwrap();
 
@@ -238,7 +218,7 @@ fn ensure_content_hash_computes_once_and_trusts_what_it_recorded() {
 
 #[test]
 fn find_by_content_hash_locates_the_matching_entry() {
-    let scratch = Scratch::new("hash-find");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     let a = build(root, "2.734.0.917");
     let b = build(root, "2.738.0.1393");
@@ -256,7 +236,7 @@ fn find_by_content_hash_locates_the_matching_entry() {
 /// see that writes are serialised, not merely that nothing was corrupted this run.
 #[test]
 fn concurrent_mutations_serialize_on_the_store_lock() {
-    let scratch = Scratch::new("concurrent");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("builds");
     std::fs::create_dir_all(&root).unwrap();
     build(&root, "1.0");
@@ -543,7 +523,7 @@ fn a_settings_apk_is_imported_even_when_the_store_has_builds() {
 
 #[test]
 fn provenance_and_signer_round_trip_and_a_replaced_archive_unsigns_the_entry() {
-    let scratch = Scratch::new("records");
+    let scratch = tempfile::tempdir().unwrap();
     let dir = build(scratch.path(), "2.738.0.1393");
     std::fs::write(dir.join(crate::install::BASE_APK), b"the archive").unwrap();
     assert_eq!(signer_of(&dir), None);
@@ -582,7 +562,7 @@ fn a_source_is_told_by_where_the_archive_sits() {
 
 #[test]
 fn gc_skips_a_build_a_client_holds_and_takes_it_once_the_client_is_gone() {
-    let scratch = Scratch::new("gc-in-use");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     for v in ["2.742.0.9", "2.738.0.1", "2.734.0.1"] {
         build(root, v);
@@ -600,7 +580,7 @@ fn gc_skips_a_build_a_client_holds_and_takes_it_once_the_client_is_gone() {
 
 #[test]
 fn two_clients_may_share_a_build_and_removal_refuses_it_by_name() {
-    let scratch = Scratch::new("in-use-shared");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("builds");
     let dir = launchable(&root, "2.738.0.1");
     launchable(&root, "2.742.0.9");
@@ -615,7 +595,7 @@ fn two_clients_may_share_a_build_and_removal_refuses_it_by_name() {
 /// `try_clone` shares the open file description, which is what a fork does.
 #[test]
 fn a_dropped_lock_is_free_even_while_a_copy_of_its_descriptor_is_open() {
-    let scratch = Scratch::new("in-use-dup");
+    let scratch = tempfile::tempdir().unwrap();
     let dir = build(scratch.path(), "2.738.0.1");
     let held = hold_in_use(&dir).unwrap();
     let _copy = held.0.try_clone().unwrap();
@@ -625,7 +605,7 @@ fn a_dropped_lock_is_free_even_while_a_copy_of_its_descriptor_is_open() {
 
 #[test]
 fn a_build_that_is_being_removed_cannot_be_started() {
-    let scratch = Scratch::new("in-use-removing");
+    let scratch = tempfile::tempdir().unwrap();
     let dir = build(scratch.path(), "2.738.0.1");
     let claim = claim_unused(&dir).expect("nothing holds it");
     let refused = hold_in_use(&dir).unwrap_err();
@@ -636,7 +616,7 @@ fn a_build_that_is_being_removed_cannot_be_started() {
 
 #[test]
 fn two_entries_have_two_asset_trees_and_removing_one_takes_its_own() {
-    let scratch = Scratch::new("assets");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     let a = build(root, "2.738.0.1");
     let b = build(root, "2.734.0.1");
@@ -653,7 +633,7 @@ fn two_entries_have_two_asset_trees_and_removing_one_takes_its_own() {
 /// through the slot's link as well as directly, and anything else has none.
 #[test]
 fn the_assets_root_follows_the_entry_and_a_foreign_lib_dir_has_none() {
-    let scratch = Scratch::new("assets-root");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("builds");
     let a = build(&root, "2.738.0.1");
     let b = build(&root, "2.734.0.1");
@@ -673,7 +653,7 @@ fn the_assets_root_follows_the_entry_and_a_foreign_lib_dir_has_none() {
 
 #[test]
 fn a_move_takes_its_own_hidden_files_away_and_nobody_elses() {
-    let scratch = Scratch::new("relocate-hidden");
+    let scratch = tempfile::tempdir().unwrap();
     for (case, extra, stays) in [("own", ".filing.12", false), ("other", ".notes", true)] {
         let (from, to) = (scratch.path().join(case), scratch.path().join(format!("{case}-to")));
         launchable(&from, "2.738.0.1397");
@@ -686,7 +666,7 @@ fn a_move_takes_its_own_hidden_files_away_and_nobody_elses() {
 
 #[test]
 fn the_store_is_data_and_the_old_one_moves_in_whole_once() {
-    let scratch = Scratch::new("relocate");
+    let scratch = tempfile::tempdir().unwrap();
     let (from, to) = (scratch.path().join("cache/builds"), scratch.path().join("data/builds"));
     let a = launchable(&from, "2.738.0.1397");
     std::fs::write(a.join("marker"), b"travels with it").unwrap();
@@ -719,7 +699,7 @@ fn the_store_is_data_and_the_old_one_moves_in_whole_once() {
 
 #[test]
 fn an_absent_cache_store_moves_nothing_and_creates_nothing() {
-    let scratch = Scratch::new("relocate-none");
+    let scratch = tempfile::tempdir().unwrap();
     let to = scratch.path().join("data/builds");
     assert!(relocate(&scratch.path().join("nope"), &to).unwrap().is_empty());
     assert!(!to.exists());
@@ -739,7 +719,7 @@ fn dates_are_the_utc_day_of_the_filing() {
 
 #[test]
 fn an_entry_that_fails_verification_stays_unrecorded_and_is_not_launchable() {
-    let scratch = Scratch::new("verify");
+    let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("builds");
     let dir = build(&root, "2.738.0.1393");
     std::fs::write(dir.join(crate::install::BASE_APK), b"not an apk at all").unwrap();

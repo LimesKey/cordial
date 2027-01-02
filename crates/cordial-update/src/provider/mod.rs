@@ -16,6 +16,7 @@
 //! ([`import`]): verified like a download, copied into the store and forgotten
 //! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)).
 
+use crate::disk::free_bytes;
 use crate::Unreachable;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -168,20 +169,6 @@ fn order_by_version(
         (None, None) => a.1.cmp(&b.1),
     });
     scored.into_iter().map(|(_, _, s)| s).collect()
-}
-
-/// Free bytes on the filesystem holding `path`, or `None` if it cannot be asked. `None` must not
-/// refuse a download: a check that wrongly refuses is worse than the write error it replaces.
-pub(crate) fn free_bytes(path: &Path) -> Option<u64> {
-    // The nearest existing ancestor: the build directory may not exist yet on
-    // a first run, and statvfs on a missing path answers nothing useful.
-    let mut probe = path.to_path_buf();
-    while !probe.exists() {
-        probe = probe.parent()?.to_path_buf();
-    }
-    let output = std::process::Command::new("df").args(["-k", "--output=avail"]).arg(&probe).output().ok()?;
-    let text = String::from_utf8(output.stdout).ok()?;
-    text.lines().nth(1)?.trim().parse::<u64>().ok().map(|kb| kb * 1024)
 }
 
 /// The newest build a source can actually supply, not the newest Roblox announced, which may be

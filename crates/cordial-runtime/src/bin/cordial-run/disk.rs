@@ -1,17 +1,6 @@
 //! Warning when the disk the profile lives on is nearly full.
 
-/// Free bytes on the filesystem holding `path`, or `None` if it cannot be asked.
-///
-/// `df` rather than a crate for `statvfs`, because this is a diagnostic. `None` is
-/// "unknown" and must never be reported as "full".
-pub(crate) fn free_bytes(path: &std::path::Path) -> Option<u64> {
-    let mut probe = path.to_path_buf();
-    while !probe.exists() {
-        probe = probe.parent()?.to_path_buf();
-    }
-    let out = std::process::Command::new("df").args(["-k", "--output=avail"]).arg(&probe).output().ok()?;
-    String::from_utf8(out.stdout).ok()?.lines().nth(1)?.trim().parse::<u64>().ok().map(|kb| kb * 1024)
-}
+pub(crate) use cordial_host_core::free_bytes;
 
 /// Say so when the disk is nearly full: Roblox reports no disk error, it crashes or
 /// wedges somewhere unrelated. Under `launch` as well, without the figure and the path,
@@ -66,13 +55,6 @@ pub(crate) enum DiskMoment {
 mod tests {
     use super::*;
     use std::path::Path;
-
-    /// `df` refuses `-P` beside `--output`, so this answered "unknown" for
-    /// every path and neither warning was ever printed.
-    #[test]
-    fn free_space_can_actually_be_asked() {
-        assert!(free_bytes(&std::env::temp_dir()).is_some());
-    }
 
     /// A warning on every launch is one nobody reads.
     #[test]

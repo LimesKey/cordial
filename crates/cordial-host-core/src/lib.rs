@@ -81,6 +81,8 @@ pub fn newest_log_since(dir: &std::path::Path, since: std::time::SystemTime) -> 
     best.map(|(_, p)| p)
 }
 
+pub use cordial_update::disk::free_bytes;
+
 /// Whether this build was made with `cordial-runtime/vr`.
 pub const VR_COMPILED_IN: bool = cfg!(feature = "vr");
 

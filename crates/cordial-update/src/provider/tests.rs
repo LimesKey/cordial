@@ -33,13 +33,6 @@ fn the_mirror_is_the_only_source_and_nothing_local_is_offered() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `df` refuses `-P` beside `--output`, so this answered "unknown" for
-/// every path and [`ensure_room`] never refused anything.
-#[test]
-fn free_space_can_actually_be_asked() {
-    assert!(free_bytes(&std::env::temp_dir().join("not-made-yet")).is_some());
-}
-
 fn kept_entry(root: &Path, version: &str) -> PathBuf {
     let dir = root.join(version);
     std::fs::create_dir_all(&dir).unwrap();

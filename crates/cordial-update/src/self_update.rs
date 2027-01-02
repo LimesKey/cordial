@@ -6,7 +6,8 @@
 //! renamed over the old one. Every failure before the rename leaves the old file as it was, and a
 //! Cordial that is running keeps the old file open until it exits.
 
-use crate::provider::{free_bytes, Cancel};
+use crate::disk::free_bytes;
+use crate::provider::Cancel;
 use crate::rosemary::{asset_url, check_elf, hash_file, parse_sums, Arch, Net, Version, MAX_SMALL};
 use crate::sigstore::{self, Signer};
 use crate::store::Held;

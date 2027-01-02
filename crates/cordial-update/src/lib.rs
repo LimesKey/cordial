@@ -23,6 +23,7 @@ pub mod broken;
 pub mod cache;
 pub mod changelog;
 pub mod deno;
+pub mod disk;
 pub mod download;
 pub mod engine;
 pub mod install;
