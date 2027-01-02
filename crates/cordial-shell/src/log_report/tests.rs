@@ -490,14 +490,18 @@ fn a_day_has_room_for_one_quiet_session_and_ten_problems() {
     let dir = tempfile::tempdir().unwrap();
     let on = |day: &str| Today::read(dir.path().join("log-reports"), day.into());
     let mut today = on("2026-12-30");
-    assert!(!today.full(false) && !today.full(true));
-    today.add(false, 1).unwrap();
-    (0..10).for_each(|_| today.add(true, 1).unwrap());
+    assert!(!today.full(0) && !today.full(1));
+    today.add(0, 1).unwrap();
+    (0..10).for_each(|_| today.add(1, 1).unwrap());
     let mut today = on("2026-12-30");
-    assert!(today.full(false) && today.full(true), "remembered by the next start");
-    today.add(true, -1).unwrap();
-    assert!(today.full(false) && !on("2026-12-30").full(true), "one that failed does not count");
-    assert!(!on("2026-12-31").full(false));
+    assert!(today.full(0) && today.full(1), "remembered by the next start");
+    today.add(1, -1).unwrap();
+    assert!(today.full(0) && !on("2026-12-30").full(1), "one that failed does not count");
+    assert!(!on("2026-12-31").full(0));
+    // A failed update's allowance is its own, and a file of an older version has none used.
+    assert!(!today.full(2));
+    today.add(2, 1).unwrap();
+    assert!(on("2026-12-30").full(2) && !on("2026-12-30").full(1));
 }
 
 #[test]
@@ -534,4 +538,35 @@ fn a_games_closing_line_is_not_left_out_for_room() {
     lines.insert(100, line("game over".into(), Part::GameOver));
     let order = drop_order(&lines);
     assert_eq!(order.last(), Some(&100));
+}
+
+#[test]
+fn a_failed_update_alone_is_a_report_of_its_own_kind() {
+    for said in [
+        " WARN launch: the AppImage was not updated (disk full)",
+        " WARN launch: could not have the new version started",
+        " WARN launch: a runtime update check failed (timeout)",
+    ] {
+        let log = format!("{HEADER}2026-12-29T15:29:39.526-05:00 {said}\n");
+        let report = Report::read(&log, Identity::default()).unwrap();
+        assert_eq!((report.kind.as_str(), report.bucket()), ("update failed", 2), "{said}");
+        let body = report.body(&machine(), "id", (0, 0));
+        assert!(!text(&body, "errorMessage").contains("Launches since"), "{body}");
+    }
+    // With a game it is that game's report, in that game's allowance.
+    let log = session(&["[game 1]  INFO audio: on", " WARN launch: a runtime update check failed (timeout)"]);
+    let report = Report::read(&log, Identity::default()).unwrap();
+    assert_eq!((report.kind.as_str(), report.bucket()), ("warnings", 0));
+}
+
+#[test]
+fn the_summary_says_which_roblox_and_how_many_crashes() {
+    let log = session(&[
+        "[game 1]  INFO startup: engine version 2.751.0.1608 (read from the binary)",
+        "[game 1] *** Cordial crashed: SIGSEGV (signal 11, code 1), address 0x8 ***",
+        "[game 2] *** Cordial crashed: SIGABRT (signal 6, code -6), sent by process 12 ***",
+    ]);
+    let sent = body(&log);
+    let summary = text(&sent, "errorMessage");
+    assert!(summary.contains("\nRoblox 2.751.0.1608\nCrashes in the log: 2\n"), "{summary}");
 }
