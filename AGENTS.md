@@ -270,6 +270,9 @@ commit in it, except that a stable Flatpak may. `-dirty` means built from a tree
 with uncommitted changes. `Cargo.toml` is the version, and CI refuses a tag that
 disagrees with it (`crates/cordial-host-core/src/version.rs`).
 
+When comparing with another client, benchmark its newest release, looked up at the
+time, and name that version beside every number.
+
 ## Ask a debugger before you theorise
 
 On a frozen client, `cordial_backtrace` or `thread apply all bt` is the fastest

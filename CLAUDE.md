@@ -70,20 +70,17 @@ an inference drawn here, they are usually right.
 - **Take the idea, not the transcription.** Adapt a documented shape and credit
   it; do not copy an implementation wholesale.
 
-## Cut releases, and cut them often
+## Releases are the maintainers' call
 
-**A change that is not in a release has not reached anybody.** Propose a release
-when one is due, rather than waiting to be asked.
+Let fixes and features collect, and do not propose, prepare or schedule a release
+unless a maintainer brings it up. If something already released is seriously
+broken, say so once, as a fact, and leave the timing to them.
 
-- **Patch** for a fix to something users hit: a crash, a regression, a broken
-  install path. Same day is not too soon.
-- **Minor** when a feature lands that somebody would notice. Roughly weekly if the
-  work is there.
-- **Major** for a change in what Cordial *is*, or one that breaks a user's setup:
-  a new default backend, a profile layout change, a dropped platform.
+- **Patch** for fixes to what users hit. **Minor** when a feature lands that
+  somebody would notice. **Major** for a change in what Cordial *is*, or one that
+  breaks a user's setup: a new default backend, a profile layout change, a
+  dropped platform.
 
 Write the notes from what was measured, and **put what is still broken in them**.
 
-Tagging and publishing are outward-facing, so ask first. Prepare the notes, the
-version bump and the packaging without being asked, and have them ready when you
-ask.
+Tagging and publishing are outward-facing, so ask first.
