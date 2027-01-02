@@ -97,12 +97,19 @@ This reads a stack in a game that may go on, so it does less:
   another security module.
 - A running thread has no such line, and gets `SIGUSR2`. The handler notes two registers and
   returns. None is sent if the engine has a handler of its own for it. If the thread starts to
-  wait just before the signal arrives, that wait can end early with `EINTR`.
+  wait just before the signal arrives, that wait can end early with `EINTR`. One that blocks
+  signals, as llvmpipe's do, gives no stack while it runs.
 - It takes none of the loader's locks, so a thread stuck while it holds one is still reported.
   That is why no function names of system libraries are given.
 
 An address outside every file is written as what it is, without the number, as these lines go
 into log reports whole.
+
+Measured on 2027-01-02. In a Flatpak with Yama's `ptrace_scope` at 1, waiting and spinning threads
+were both read. A signed-out client on 2.751.0.1608, in a build changed to treat its OpenGL ES
+drawing as stopped, had all its 87 threads read 20 times over, a debug build taking 7 ms for
+one. It ran on for 18 seconds and exited with status 0. Not seen yet: a real freeze, Vulkan, and
+aarch64. Where Roblox draws with OpenGL ES, stopped drawing is not noticed at all.
 
 ## SIGTERM and SIGINT
 
